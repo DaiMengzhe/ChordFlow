@@ -12,6 +12,10 @@ The repository currently supports:
 
 This is research software rather than a packaged Python library. Run the entry-point scripts from the repository root.
 
+## Architecture
+
+![ChordFlow architecture](docs/images/architecture.png)
+
 ## Repository layout
 
 ```text
@@ -22,6 +26,7 @@ ChordFlow/
 ├── induceflow.py                 # Optional ChordFlow + Boltz loop
 ├── config/                       # Hydra configuration
 ├── data/                         # Dataset and structure feature code
+├── docs/images/                  # Architecture and benchmark figures
 ├── model/                        # ChordFlow model and Lightning module
 ├── utils/                        # Tensor/geometry utilities
 ├── ckpt/                         # Local checkpoints (not tracked by Git)
@@ -152,6 +157,12 @@ python induceflow.py \
 ```
 
 The `boltz` executable must be available in `PATH`, or configured through `tools.boltz_exec`.
+
+## Binder design results
+
+The project-provided benchmark table compares ChordFlow variants and RFdiffusion3 variants across the listed targets.
+
+![Binder design benchmark results](docs/images/binder-design-metrics.png)
 
 ## Training
 
