@@ -158,11 +158,19 @@ python induceflow.py \
 
 The `boltz` executable must be available in `PATH`, or configured through `tools.boltz_exec`.
 
-## Binder design results
+## Binder success rate and diversity
 
-The project-provided benchmark table compares ChordFlow variants and RFdiffusion3 variants across the listed targets.
+### Binder success rate
 
-![Binder design benchmark results](docs/images/binder-design-metrics.png)
+Success rates for ChordFlow and RFdiffusion3 variants across the listed target proteins.
+
+![Binder success rate](docs/images/binder-success-rate.png)
+
+### Binder diversity
+
+Number of passing structural clusters out of 400 designs for each target protein.
+
+![Binder diversity](docs/images/binder-diversity.png)
 
 ## Training
 
