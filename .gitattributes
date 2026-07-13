@@ -1,0 +1,9 @@
+* text=auto eol=lf
+
+*.ckpt binary
+*.npy binary
+*.npz binary
+*.pkl binary
+*.png binary
+*.pt binary
+*.pth binary

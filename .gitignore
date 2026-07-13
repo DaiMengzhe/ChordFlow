@@ -1,0 +1,47 @@
+# Python caches and environments
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+.venv/
+venv/
+env/
+.env
+.env.*
+
+# Editors and operating systems
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Logs and experiment metadata
+*.log
+lightning_logs/
+wandb/
+outputs/
+multirun/
+.hydra/
+induceflow_results/
+binder_design/
+
+# Large model/data artifacts
+*.ckpt
+*.pt
+*.pth
+*.pkl
+*.pickle
+*.npy
+*.npz
+database/*.csv
+
+# Generated structures and trajectories
+_extra_traj/
+*_esm2_3B_embedding.pt
+*_hotspots.pdb
+*_hotspots.pdbs
+*_ori.pdb
+*_ori.pdbs

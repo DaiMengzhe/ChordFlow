@@ -1,0 +1,30 @@
+defaults:
+  - chordflow
+
+task: binder_design
+save_dir: outputs/inference
+hotspots: null
+pdb_path: input.pdb
+binder_len: 120
+esm_path: null
+
+flowmatcher:
+  task: ${task}
+  separate_t: True
+  temp: 1.0
+  inference_write_dir: ${save_dir}
+  fix: True
+  sampling:
+    num_timesteps: 100
+  rots:
+    sampling: True
+    sample_schedule: exp
+    exp_rate: 10
+
+inference:
+  use_gpu: True
+  num_gpus: 1
+  task: ${task}
+  num_designs: 24
+  seed: random
+  ckpt_path: ckpt/ChordFlow.ckpt

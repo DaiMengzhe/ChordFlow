@@ -1,0 +1,59 @@
+# InduceFlow closed-loop design configuration.
+# Override values with Hydra, e.g.:
+# python induceflow.py target.sequence=ACDEFGHIK scoring.min_ipsae=0.85
+
+paths:
+  output_dir: induceflow_results
+  overwrite: false
+  cwd: .
+
+target:
+  sequence: "DSVRVLRQISN"
+  ss_tendency: "EEEEEEEEEEE"
+  target_chain: A
+  binder_chain: B
+
+tools:
+  python_exec: auto
+  chordflow_script: chordflow_inference_batch.py
+  ckpt_path: ckpt/InduceFlow.ckpt
+  boltz_exec: boltz
+  boltz_extra_args: ""
+
+generation:
+  binder_len: 120
+  binder_len_min: 120
+  binder_len_max: 150
+  initial_samples: 24
+  max_initial_candidates: 24
+  seqs_per_cycle: 16
+  sequence_temperature: 1.0
+  max_cycles: 8
+  seed: random
+
+scoring:
+  ipsae_pae_cutoff: 10.0
+  ipsae_robust_pae_cutoff: 15.0
+  ipsae_dist_cutoff: 15.0
+  pdockq_dist_cutoff: 8.0
+  min_ipsae: 0.80
+  min_target_plddt: 0.80
+
+optimization:
+  min_improvement: 1.0e-4
+  rollback_tolerance: 0.03
+
+runner:
+  num_runs: 12
+  start_index: 0
+  run_prefix: run
+  index_width: 3
+  increment_seed_per_run: true
+  continue_on_error: false
+
+hydra:
+  job:
+    chdir: false
+  run:
+    dir: .
+  output_subdir: null

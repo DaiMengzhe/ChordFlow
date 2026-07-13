@@ -1,0 +1,21 @@
+# Install torch, torch-geometric, and torch-scatter separately using builds
+# compatible with the CUDA version on the target machine.
+biopython
+dm-tree
+easydict
+einops
+fair-esm
+gputil
+hydra-core
+numpy
+omegaconf
+openmm
+pandas
+pdbfixer
+pytorch-lightning
+pyyaml
+rdkit
+scipy
+tqdm
+trimesh
+wandb

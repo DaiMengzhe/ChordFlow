@@ -1,0 +1,150 @@
+dataset:
+  csv_path: null
+  seed: 42
+  max_eval_length: 496
+  num_eval_lengths: 8
+  samples_per_eval_length: 5
+  cache_num_res: 0
+  dataloader_cfg:
+    num_workers: 4
+    prefetch_factor: 2
+    max_batch_size: 128
+    max_num_res_squared: 90_000
+
+flowmatcher:
+  min_t: 1e-2
+  is_self_condition: True
+  sample_write_dir: outputs/sample/${now:%Y-%m-%d}_${now:%H-%M-%S}
+  fix: True
+  inference_write_dir: outputs/inference/${now:%Y-%m-%d}_${now:%H-%M-%S}
+  antithetic_sampling: False
+  importance_sampling: False
+  sampling_eps: 1e-3
+  change_of_variables: False
+  ema: 0.9999
+  sigma_min: 1e-3
+  sigma_max: 7.0
+  n_token: 21
+  mask_token_id: 20
+  rots:
+    sampling: True
+    train_schedule: linear
+    exp_rate: 10
+  trans:
+    sampling: True
+    ot_method: Sinkhorn
+    use_pot: False
+    is_batch_ot: False
+  sampling:
+    num_timesteps: 100
+    sample_aatypes: True
+    sampler: purity
+    eta: 0
+  noise:
+    type: loglinear
+    sigma_min: 1e-3
+    sigma_max: 7.0
+
+Training:
+  inference_dir: null
+  debug: False
+  num_devices: 1
+  warm_start: null
+  warm_start_cfg_override: True
+  external_validation:
+    enabled: false
+  checkpointer:
+    dirpath: ckpt/${Training.wandb.project}/${Training.wandb.name}
+    filename: "{epoch:03d}-{train_loss:.4f}"
+    save_last: False
+    save_top_k: -1
+    every_n_epochs: 2
+    monitor: null
+  optimizer:
+    lr: 5e-5
+    weight_decay: 1e-3
+  wandb:
+    name: ChordFlow
+    project: ChordFlow
+  trainer:
+    overfit_batches: 0
+    min_epochs: 1
+    max_epochs: 1000
+    accelerator: gpu
+    log_every_n_steps: 1
+    deterministic: False
+    strategy: ddp_find_unused_parameters_true
+    check_val_every_n_epoch: 1
+    accumulate_grad_batches: 1
+  t_normalize_clip: 0.9
+  aatype_loss_weight: 1.0
+  bb_atom_scale: 0.1
+  trans_scale: 0.1
+  trans_loss_weight: 2.0
+  rot_vf_loss_weight: 1.0
+  torsion_scale: 1.0
+  torsion_loss_weight: 2.0
+  aux_loss_use_bb_loss: True
+  aux_loss_use_pair_loss: True
+  aux_loss_t_pass: 0.5
+  aux_loss_weight: 2.0
+
+model:
+  task: binder_design
+  aatype_tokens: 21
+  node_embed:
+    hotspots: True
+    feat_dim: 16
+    node_input_dim: 470
+    node_hidden_dim: 256
+    node_output_dim: 256
+    time_embed_size: 32
+    index_embed_size: 64
+    type_embed_size: 21
+    hidden_size: 256
+    chain_embed_index_size: 32
+  edge_embed:
+    edge_input_dim: 431
+    edge_hidden_dim: 128
+    edge_output_dim: 128
+    edge_index_embed_size: 128
+    num_bins: 22
+    min_bin: 1e-5
+    max_bin: 20.0
+    embed_self_conditioning: True
+  interact:
+    in_dim: 128
+    hidden_dim: 16
+    out_dim: 128
+    num_layers: 3
+    num_heads: 8
+    dropout: 0.0
+    edge_dim: 16
+    D_max: 30
+    num_rbf: 16
+  binder_design:
+    depth: 8
+    aatype_pred_num_tokens: 21
+    edge_embed_size: 128
+    ipa_cfg:
+      c_s: 256
+      c_z: 128
+      c_hidden: 16
+      no_heads: 8
+      no_direction_points: 4
+      no_qk_points: 8
+      no_v_points: 12
+      num_blocks: 8
+      dropout: 0.0
+      seq_nhead: 4
+      dim_feedforward: 256
+      seq_layers: 6
+    structformer_cfg:
+      num_layers: 4
+      dim_single: 256
+      dim_pair: 128
+      tri_mult_dim_hidden: 64
+      tri_attn_dim_head: 16
+      tri_attn_heads: 4
+      dropout_row_prob: 0.1
+      dropout_col_prob: 0.1
