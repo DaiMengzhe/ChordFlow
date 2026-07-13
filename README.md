@@ -35,28 +35,35 @@ ChordFlow/
 
 ## Requirements
 
-- Python 3.10 or newer
-- PyTorch with a CUDA build suitable for your GPU
+- Python 3.10
+- PyTorch 2.0.1 with CUDA 11.7, following the published MultiFlow environment
 - PyTorch Geometric and `torch-scatter` matching that PyTorch/CUDA build
 - enough GPU memory for ESM-2 `esm2_t36_3B_UR50D`
 
-Create an environment and install PyTorch first using the command recommended by the official PyTorch installer. Install PyTorch Geometric using wheels compatible with that environment, then install the remaining dependencies:
+The recommended environment follows
+[`jasonkyuyim/multiflow`](https://github.com/jasonkyuyim/multiflow):
+Python 3.10.12, PyTorch 2.0.1, CUDA 11.7, Hydra 1.3.2, and Lightning
+2.1.3. Create it with Mamba (or replace `mamba` with `conda`):
 
 ```bash
-conda create -n chordflow python=3.10
-conda activate chordflow
+mamba env create -f environment.yml
+mamba activate chordflow
 
-# Install torch, torch-geometric, and torch-scatter for your CUDA version.
-pip install -r requirements.txt
+# MultiFlow installs torch-scatter separately so its wheel exactly matches
+# PyTorch 2.0.1 and CUDA 11.7.
+python -m pip install torch-scatter \
+  -f https://data.pyg.org/whl/torch-2.0.1+cu117.html
 ```
 
-`pdbfixer` and `openmm` are also available from conda-forge if they are not available for your platform through pip.
+`environment.yml` adds the ChordFlow-specific dependencies on top of that base,
+including ESM, PyTorch Geometric, OpenMM/PDBFixer, and RDKit. A pip-only
+`requirements.txt` remains available for users who already have a compatible
+PyTorch/CUDA environment.
 
 Optional components:
 
 - `boltz` for `induceflow.py`;
 - `PeptideBuilder` for higher-quality target peptide initialization;
-- PyMOL for the optional surface-generation helper in `data/binder_prepare.py`;
 - ProteinMPNN, OpenFold, and micromamba for the disabled-by-default external training validation pipeline.
 
 ## Model checkpoint
@@ -108,11 +115,15 @@ python chordflow_inference_batch.py \
   "pdb_path=data/targets/*.pdb" \
   save_dir=outputs/binder_design \
   binder_len=120 \
-  "hotspots=[20,55,91]" \
   inference.num_designs=8
 ```
 
-If `hotspots=null`, the script selects a receptor residue automatically.
+`hotspots` is optional and uses one-based positions in the receptor sequence. If
+it is omitted, ChordFlow automatically samples from geometrically exposed
+receptor residues; no surface mesh or surface file is needed.
+
+To target a known site explicitly, add an override such as
+`"hotspots=[20,55,91]"`.
 
 ### Inverse design
 
@@ -125,6 +136,8 @@ python chordflow_inference_batch.py \
 ```
 
 Recovered sequences are written as FASTA files, with a combined `all_designed_results.json` summary.
+For inverse design, receptor hotspots are inferred directly from chain A--chain
+B distances unless an explicit `hotspots` list is supplied.
 
 ## Single-PDB repeated sampling
 
@@ -148,7 +161,6 @@ Use the batch script for routine jobs when you want clearer per-input output han
 ```bash
 python induceflow.py \
   target.sequence=ACDEFGHIKLMNPQRSTVWY \
-  target.ss_tendency=HHHHHHHHHHHHHHHHHHHH \
   paths.output_dir=outputs/induceflow_demo \
   generation.initial_samples=4 \
   generation.max_initial_candidates=4 \
@@ -157,6 +169,8 @@ python induceflow.py \
 ```
 
 The `boltz` executable must be available in `PATH`, or configured through `tools.boltz_exec`.
+`target.ss_tendency` remains an optional advanced override for constructing the
+initial target peptide; when omitted, InduceFlow uses its internal coil fallback.
 
 ## Binder success rate and diversity
 
@@ -186,10 +200,13 @@ python chordflow_train.py \
 Required manifest columns:
 
 ```text
-combined_path,seq_len,ss_path,surface_path
+combined_path,embedding_path,seq_len
 ```
 
-The referenced feature, secondary-structure, and surface files must exist on the machine running training.
+`combined_path` points to the prepared complex feature pickle, and
+`embedding_path` points to its receptor ESM embedding. ChordFlow derives the
+training hotspot mask directly from receptor--binder C-alpha distances. DSSP
+secondary-structure reports and surface files are neither read nor required.
 
 External ProteinMPNN/OpenFold validation is disabled by default. To use it, configure `PROTEINMPNN_DIR`, `MICROMAMBA_EXE`, `OPENFOLD3_EXE`, and the expected environments, then set:
 

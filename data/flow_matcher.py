@@ -188,184 +188,6 @@ class LogLinearNoise(Noise):
         sigma_t = - torch.log1p(- torch.exp(t * f_T + (1 - t) * f_0))
         t = - torch.expm1(- sigma_t) / (1 - self.eps)
         return t
-
-
-
-
-# import math
-# import torch
-# import torch.nn.functional as F
-#
-#
-# def get_init_launch_pos(receptor_coords, hotspot_indices, device, push_dist=10.0):
-#     """
-#     计算 receptor 热点外侧参考点。
-#     在当前方案里，这个点不是 binder 的目标点，
-#     而是 receptor 整体要对准原点的“外侧参考点”。
-#     """
-#     if isinstance(hotspot_indices, list):
-#         hotspot_indices = torch.tensor(hotspot_indices, device=device)
-#
-#     hotspot_coords = receptor_coords[hotspot_indices]  # [K,3]
-#     hotspot_center = torch.mean(hotspot_coords, dim=0)  # [3]
-#
-#     dists = torch.norm(receptor_coords - hotspot_center, dim=-1)
-#     local_mask = dists < 12.0
-#
-#     if local_mask.sum() > 0:
-#         context_center = torch.mean(receptor_coords[local_mask], dim=0)
-#     else:
-#         context_center = torch.mean(receptor_coords, dim=0)
-#
-#     outward_vec = hotspot_center - context_center
-#     dist = torch.norm(outward_vec)
-#
-#     if dist < 1e-3:
-#         outward_dir = torch.tensor([1.0, 0.0, 0.0], device=device)
-#     else:
-#         outward_dir = outward_vec / dist
-#
-#     launch_pos = hotspot_center + outward_dir * push_dist
-#     return launch_pos
-#
-#
-# def build_receptor_ss_template(length, ss_kind, device):
-#     """
-#     生成短肽 receptor 的 CA-level 初始二级结构模板
-#     返回 [L, 3]
-#     ss_kind:
-#       alpha / helix / h / 1
-#       beta / strand / e / 2
-#       loop / coil / c / 3
-#     """
-#     ss_kind = str(ss_kind).lower()
-#     coords = []
-#
-#     if ss_kind in ["alpha", "helix", "h", "1"]:
-#         radius = 2.3
-#         angle = math.radians(100.0)
-#         rise = 1.5
-#         for i in range(length):
-#             theta = i * angle
-#             x = radius * math.cos(theta)
-#             y = radius * math.sin(theta)
-#             z = i * rise
-#             coords.append([x, y, z])
-#
-#     elif ss_kind in ["beta", "strand", "e", "2"]:
-#         for i in range(length):
-#             x = i * 3.3
-#             y = 1.2 if i % 2 == 0 else -1.2
-#             z = 0.0
-#             coords.append([x, y, z])
-#
-#     elif ss_kind in ["loop", "coil", "c", "3"]:
-#         for i in range(length):
-#             t = i / max(1, length - 1)
-#             x = i * 3.0
-#             y = 1.5 * math.sin(math.pi * t)
-#             z = 1.0 * math.sin(2.0 * math.pi * t)
-#             coords.append([x, y, z])
-#     else:
-#         raise ValueError(f"Unknown ss_kind: {ss_kind}")
-#
-#     return torch.tensor(coords, dtype=torch.float32, device=device)
-#
-#
-# def center_template_at(template_xyz, center, noise_std=0.2):
-#     """
-#     template_xyz: [L,3]
-#     center: [3]
-#     """
-#     xyz = template_xyz - template_xyz.mean(dim=0, keepdim=True)
-#     xyz = xyz + center[None, :]
-#     if noise_std > 0:
-#         xyz = xyz + torch.randn_like(xyz) * noise_std
-#     return xyz
-#
-#
-# def make_identity_rotmats(length, device):
-#     return torch.eye(3, device=device).unsqueeze(0).repeat(length, 1, 1)
-#
-#
-# def expand_receptor_ss_type(ss_type, receptor_len, num_res_all, batch_size, device):
-#     """
-#     生成 full ss_type tensor: [B, N]
-#     receptor 部分按给定类型，binder 默认 loop(3)
-#     """
-#     ss_map = {
-#         "alpha": 1, "helix": 1, "h": 1,
-#         "beta": 2, "strand": 2, "e": 2,
-#         "loop": 3, "coil": 3, "c": 3,
-#         1: 1, 2: 2, 3: 3,
-#     }
-#     ss_id = ss_map.get(ss_type, 3)
-#
-#     full_ss = torch.zeros(batch_size, num_res_all, dtype=torch.long, device=device)
-#     full_ss[:, :receptor_len] = ss_id
-#     full_ss[:, receptor_len:] = 3
-#     return full_ss
-#
-#
-# def compute_interface_hotspots(trans, receptor_mask, binder_mask, topk=8):
-#     """
-#     根据当前复合物界面动态更新 receptor hotspots
-#     trans: [B, N, 3]
-#     receptor_mask/binder_mask: [B, N] bool
-#     return: [B, N] float, 只在 receptor 部分置 1
-#     """
-#     B, N, _ = trans.shape
-#     hotspots = torch.zeros(B, N, device=trans.device, dtype=torch.float32)
-#
-#     for i in range(B):
-#         rec_idx = torch.nonzero(receptor_mask[i]).squeeze(-1)
-#         bnd_idx = torch.nonzero(binder_mask[i]).squeeze(-1)
-#         if len(rec_idx) == 0 or len(bnd_idx) == 0:
-#             continue
-#
-#         rec_xyz = trans[i, rec_idx]
-#         bnd_xyz = trans[i, bnd_idx]
-#
-#         dist = torch.cdist(rec_xyz, bnd_xyz)  # [Nr, Nb]
-#         min_dist, _ = dist.min(dim=1)
-#
-#         k = min(topk, min_dist.shape[0])
-#         chosen_local = torch.topk(-min_dist, k=k).indices
-#         chosen_global = rec_idx[chosen_local]
-#         hotspots[i, chosen_global] = 1.0
-#
-#     return hotspots
-#
-#
-# def recenter_complex_by_receptor_com(trans, receptor_mask):
-#     """
-#     对整个复合物做刚体平移，把 receptor COM 挪到原点。
-#     trans: [B, N, 3]
-#     receptor_mask: [B, N] bool
-#     return:
-#       trans_centered: [B, N, 3]
-#       rec_com: [B, 1, 3]
-#     """
-#     receptor_mask_f = receptor_mask.float()
-#     rec_com = (trans * receptor_mask_f[..., None]).sum(dim=1, keepdim=True) / (
-#             receptor_mask_f.sum(dim=1, keepdim=True).unsqueeze(-1) + 1e-6
-#     )
-#     return trans - rec_com, rec_com
-#
-#
-# def maybe_recenter_sc(trans_sc, rec_com):
-#     """
-#     self-conditioning 的 trans_sc 也同步平移。
-#     trans_sc: [B, N, 3]
-#     rec_com: [B, 1, 3]
-#     """
-#     return trans_sc - rec_com
-#
-#
-#
-#
-
-
 def centered_gaussian(batch_size, num_res, device):
     # Create a centered gaussian with a standard deviation of 1
     # The gaussian is centered at the origin
@@ -1027,75 +849,6 @@ class FlowMatcher:
         return aatypes_step.long(), confident_score
 
 
-    def compute_ss_grad(self, pred_trans, m_binder, dist_thresh_3=6.0, dist_thresh_4=7.0):
-        """
-        [新增功能] 计算促使生成紧凑二级结构（减少Loop）的势能梯度。
-        通过惩罚 i 到 i+3 和 i+4 过长的 C_alpha 距离来实现。
-        （使用了极其稳定的 PyTorch 求导模式，完美防止计算图断裂报错）
-
-        参数:
-        - pred_trans: 预测的当前干净结构坐标 [Batch, N, 3]
-        - m_binder: Binder的掩码，确保只修改生成的序列而不破坏Receptor [Batch, N]
-        - dist_thresh_3: i和i+3的最大容忍距离 (典型 alpha 螺旋为 5.2A)
-        - dist_thresh_4: i和i+4的最大容忍距离 (典型 alpha 螺旋为 6.2A)
-        """
-        # 强制开启梯度计算环境，跳出外层的 no_grad 限制
-        with torch.enable_grad():
-            # 断开原有计算图，创建新的叶子节点以求导
-            x = pred_trans.detach().clone().requires_grad_(True)
-
-            # 1. 计算 i 到 i+3 的距离 (加上 1e-8 防止距离极小时产生 NaN 梯度)
-            diff_vec_3 = x[:, :-3, :] - x[:, 3:, :]
-            dist_3 = torch.norm(diff_vec_3 + 1e-8, dim=-1)
-
-            # 2. 计算 i 到 i+4 的距离
-            diff_vec_4 = x[:, :-4, :] - x[:, 4:, :]
-            dist_4 = torch.norm(diff_vec_4 + 1e-8, dim=-1)
-
-            # 3. 构造有效交互 Mask (只有当两端残基都是 Binder 时，才施加惩罚)
-            mask_3 = m_binder[:, :-3].bool() & m_binder[:, 3:].bool()
-            mask_4 = m_binder[:, :-4].bool() & m_binder[:, 4:].bool()
-
-            # 4. 计算超出阈值的部分 (diff > 0 表示距离拉得过长了，即 Loop 变得松散)
-            excess_3 = dist_3 - dist_thresh_3
-            excess_4 = dist_4 - dist_thresh_4
-
-            # 5. 使用 torch.where 安全计算惩罚势能 (保证计算图绝对连续)
-            penalty_3 = torch.where(
-                mask_3 & (excess_3 > 0),
-                excess_3 ** 2,
-                torch.zeros_like(excess_3)
-            )
-
-            penalty_4 = torch.where(
-                mask_4 & (excess_4 > 0),
-                excess_4 ** 2,
-                torch.zeros_like(excess_4)
-            )
-
-            # 汇总总能量
-            energy = penalty_3.sum() + penalty_4.sum()
-
-            # ========================================================
-            # 【核心修复点】完美防御机制，如果能量为0或没有梯度流，直接拦截
-            # ========================================================
-            if energy.item() <= 0 or energy.grad_fn is None:
-                return torch.zeros_like(pred_trans)
-
-            # 6. 计算梯度，allow_unused=True 增加极端情况下的鲁棒性
-            grad = torch.autograd.grad(
-                energy,
-                x,
-                retain_graph=False,
-                create_graph=False,
-                allow_unused=True
-            )[0]
-
-            if grad is None:
-                return torch.zeros_like(pred_trans)
-
-        return grad.detach()
-
     def compute_internal_clash_grad(self, pred_trans, m_binder, clash_thresh=4.0, seq_sep=3):
         # 1. 强制转为 float32 且开启梯度
         # 使用 .data 重新创建张量是确保它是“纯净叶子节点”的最稳妥办法
@@ -1329,7 +1082,6 @@ class FlowMatcher:
             chain_idx=None,
             esm_embedding=None,
             hotspots=None,
-            ss_type=None,
             debugging=False,
             # 新增参数
             forward_predict=False,
@@ -1377,26 +1129,26 @@ class FlowMatcher:
         # ==========================================
         shifts = []
         for i in range(batch_size):
-            # 获取当前样本的热点
+            rec_coords = trans_1[i, is_receptor[i]]
             curr_hotspots = hotspots[i] if hotspots is not None else None
 
-            # 找到 Receptor 上的热点索引
             if curr_hotspots is not None and curr_hotspots.sum() > 0:
-                # 确保只选 Receptor 上的点
-                valid_hs_idx = torch.nonzero((curr_hotspots == 1) & is_receptor[i]).squeeze(-1)
+                receptor_hotspots = curr_hotspots[is_receptor[i]]
+                valid_hs_idx = torch.nonzero(
+                    receptor_hotspots == 1, as_tuple=False
+                ).squeeze(-1)
             else:
                 valid_hs_idx = torch.tensor([], device=device)
 
-            # 计算发射点 (Launch Pos) - 即新的坐标原点
             if len(valid_hs_idx) > 0:
-                # 使用上一轮定义的"向外推"函数
-                # launch_pos = get_init_launch_pos(trans_1[i], valid_hs_idx, device, push_dist=12.0)
-                launch_pos = get_init_launch_pos_idp(trans_1[i], valid_hs_idx, device, push_dist=12.0)
+                launch_pos = get_init_launch_pos_idp(
+                    rec_coords,
+                    valid_hs_idx,
+                    device,
+                    push_dist=12.0,
+                )
             else:
-                # Fallback: 找不到热点时，使用 Receptor 表面随机推开
-                rec_coords = trans_1[i, is_receptor[i]]
                 rec_center = rec_coords.mean(dim=0)
-                # 简单沿 Z 轴推开，或者随机方向
                 launch_pos = rec_center + torch.tensor([10.0, 10.0, 10.0], device=device)
 
             shifts.append(launch_pos)
@@ -1420,158 +1172,6 @@ class FlowMatcher:
         # 组装 rotmats_0:
         rotmats_0 = torch.where(is_binder[..., None, None], rotmats_noise, rotmats_1)
 
-
-        # 4. 旋转矩阵处理
-        # 旋转通常是基于局部系的，Receptor 保持原始旋转即可
-        # rotmats_0 = torch.where(fixed_mask_bool[..., None, None], rotmats_noise, rotmats_1)
-
-        # get_init_launch_pos
-        # trans_noise = centered_gaussian(batch_size, num_res_all, device) * cu.NM_TO_ANG_SCALE
-        # rotmats_noise = uniform_so3(batch_size, num_res_all, device)
-        #
-        # trans_0 = torch.where(fixed_mask_bool[..., None], trans_noise, trans_1)
-        # rotmats_0 = torch.where(fixed_mask_bool[..., None, None], rotmats_noise, rotmats_1)
-        #
-        #
-        #
-        # if hotspots is not None:
-        #     # 确保 hotspot_mask 维度正确 [B, N] -> [B, N, 1]
-        #     if hotspots.dim() == 2:
-        #         h_mask = hotspots.float().unsqueeze(-1)
-        #     else:
-        #         h_mask = hotspots.float()
-        #
-        #     # 计算加权中心
-        #     # trans_1 [B, N, 3] * h_mask [B, N, 1] -> 只保留 hotspot 坐标
-        #     masked_coords = trans_1 * h_mask
-        #
-        #     # [B, 1, 3]
-        #     sum_coords = masked_coords.sum(dim=1, keepdim=True)
-        #     counts = h_mask.sum(dim=1, keepdim=True).clamp(min=1.0) # 防止除以0
-        #
-        #     target_center = sum_coords / counts
-        #
-        #     # 如果某个样本没有 hotspot (count=0)，则回退到 Receptor 几何中心
-        #     # 这种情况在 Blind Docking 时可能发生
-        #     if (counts == 0).any():
-        #         # 取反找到 Receptor Mask (假设 fixed_mask=0 是 Receptor)
-        #         rec_mask = (~fixed_mask_bool).float().unsqueeze(-1)
-        #         rec_center = (trans_1 * rec_mask).sum(dim=1, keepdim=True) / rec_mask.sum(dim=1, keepdim=True).clamp(min=1.0)
-        #         # 使用 where 进行条件替换
-        #         target_center = torch.where(counts > 0, target_center, rec_center)
-        #
-        # else:
-        #     # 如果完全没传 hotspots，默认使用 Receptor 几何中心
-        #     rec_mask = (~fixed_mask_bool).float().unsqueeze(-1)
-        #     target_center = (trans_1 * rec_mask).sum(dim=1, keepdim=True) / rec_mask.sum(dim=1, keepdim=True).clamp(min=1.0)
-        #
-        #     # =====================================================================
-        #     # 2. 生成结构噪声 (Structure Noise) - 对应训练中的 / 5.0
-        #     # =====================================================================
-        # raw_noise = torch.randn(batch_size, num_res_all, 3, device=device)
-        #
-        # # 去均值 + 缩放 (Scale=2.0A)
-        # structure_noise = (raw_noise - raw_noise.mean(dim=1, keepdim=True)) * (cu.NM_TO_ANG_SCALE / 2.0)
-        #
-        # # =====================================================================
-        # # 3. 生成位置偏移 (Off-center Offset)
-        # # =====================================================================
-        # # 在推理时，我们通常希望 Binder 出现在"黄金区" (5-15A)，而不是冲突区
-        # rand_dir = torch.randn(batch_size, 1, 3, device=device)
-        # rand_dir = rand_dir / (torch.norm(rand_dir, dim=-1, keepdim=True) + 1e-6)
-        #
-        # # 推理策略：均匀覆盖 5.0 到 15.0 埃
-        # rand_dist = torch.rand(batch_size, 1, 1, device=device) * 5.0
-        # #
-        # offset = rand_dir * rand_dist
-        #
-        # # =====================================================================
-        # # 4. 组装 trans_0
-        # # =====================================================================
-        # # Binder 位置 = 靶心 + 随机偏移 + 结构噪声
-        # # 注意广播: [B, 1, 3] + [B, 1, 3] + [B, N, 3] -> [B, N, 3]
-        # binder_pos_0 =  structure_noise + offset + target_center
-        #
-        # # 组合：Binder 部分用噪声，Receptor 部分用 GT (trans_1)
-        # # trans_0 = torch.where(fixed_mask_bool[..., None], binder_pos_0, trans_1)
-        # # 上面这行等价于：
-        # trans_0 = binder_pos_0 * fixed_mask_bool[..., None].float() + trans_1 * (~fixed_mask_bool[..., None]).float()
-        #
-        # # =====================================================================
-        # # 5. 旋转矩阵 (SO3) - 保持均匀分布
-        # # =====================================================================
-        # rotmats_noise = uniform_so3(batch_size, num_res_all, device)
-        # rotmats_0 = torch.where(fixed_mask_bool[..., None, None], rotmats_noise, rotmats_1)
-
-
-
-        # trans_noise = centered_gaussian(batch_size, num_res_all, device) * cu.NM_TO_ANG_SCALE
-        # rotmats_noise = uniform_so3(batch_size, num_res_all, device)
-        #
-        # trans_0 = torch.where(fixed_mask_bool[..., None], trans_noise, trans_1)
-        # rotmats_0 = torch.where(fixed_mask_bool[..., None, None], rotmats_noise, rotmats_1)
-
-
-
-        # receptor_mask = (~fixed_mask_bool).float().unsqueeze(-1) # (B, N, 1)
-        #
-        # # 计算 Receptor 质心 (sum / count)
-        # # 注意防止除以 0 (虽然一般会有 Receptor)
-        # rec_center = (trans_1 * receptor_mask).sum(dim=1, keepdim=True) / (receptor_mask.sum(dim=1, keepdim=True) + 1e-9)
-        #
-        # # 将整个 Complex (包括 GT Binder) 移到以 Receptor 为原点的坐标系
-        # trans_1 = trans_1 - rec_center
-        #
-        # # 2. 生成 Binder 噪声：Sample-wise Centering
-        # # (B, N, 3)
-        # raw_noise = torch.randn(batch_size, num_res_all, 3, device=device)
-        # raw_noise = raw_noise * fixed_mask[..., None]  # 仅为 Binder 部分保留噪声
-        #
-        # # 强制每个样本的噪声重心为 0
-        # # 这样 Binder 的初始位置就会重叠在 Receptor 的原点上
-        # trans_noise = (raw_noise - raw_noise.mean(dim=1, keepdim=True)) * cu.NM_TO_ANG_SCALE
-        #
-        # # 旋转矩阵保持均匀采样，不需要去中心化
-        # rotmats_noise = uniform_so3(batch_size, num_res_all, device)
-        #
-        # # 3. 组装 t=0 时刻的状态
-        # # Receptor 部分使用归零后的 trans_1 (GT)
-        # # Binder 部分使用归零后的 trans_noise
-        # trans_0 = torch.where(fixed_mask_bool[..., None], trans_noise, trans_1)
-        #
-        # # 旋转同理
-        # rotmats_0 = torch.where(fixed_mask_bool[..., None, None], rotmats_noise, rotmats_1)
-
-
-        #
-        # 1. 像方法 B 一样，先把 Receptor 移到原点 (这步是对的，必须做)
-        # receptor_mask = (~fixed_mask_bool).float().unsqueeze(-1)
-        # rec_center = (trans_1 * receptor_mask).sum(dim=1, keepdim=True) / (receptor_mask.sum(dim=1, keepdim=True) + 1e-9)
-        # trans_1 = trans_1 - rec_center  # Receptor 现在位于 (0,0,0)
-        #
-        # # 2. 生成 Binder 噪声 (关键修改)
-        # # 不要强制 Binder 的 mean 为 0，而是让它自然分布，或者给一个随机的偏移
-        # raw_noise = torch.randn(batch_size, num_res_all, 3, device=device)
-        #
-        # # 关键点：给 Binder 一个初始的平移偏移，让它稍微离开 Receptor 的中心
-        # # 假设我们希望 Binder 在距离原点一定范围内初始化
-        # translation_offset = torch.randn(batch_size, 1, 3, device=device) * 0.0  # 20埃的随机偏移
-        # # 或者更高级的：随机选取 Receptor 表面的一点作为 Binder 的中心
-        #
-        # # 生成 Binder 内部的结构噪声 (相对紧凑)
-        # binder_structure_noise = (raw_noise - raw_noise.mean(dim=1, keepdim=True)) * (cu.NM_TO_ANG_SCALE) # 使用较小的方差 (/5) 保持结构紧凑
-        #
-        # # 组合：Binder 位置 = 随机偏移 + 结构噪声
-        # trans_noise_final = translation_offset + binder_structure_noise
-        #
-        # # 3. 旋转矩阵 (保持不变)
-        # rotmats_noise = uniform_so3(batch_size, num_res_all, device)
-        #
-        # # 4. 组装
-        # trans_0 = torch.where(fixed_mask_bool[..., None], trans_noise_final, trans_1)
-        # rotmats_0 = torch.where(fixed_mask_bool[..., None, None], rotmats_noise, rotmats_1)
-
-        #   #
         aatypes_noisy = self._sample_piror(batch_size, num_res_all).to(device)
         aatypes_0 = torch.where(fixed_mask_bool,  aatypes_noisy, aatypes_1,)
 
@@ -1620,7 +1220,6 @@ class FlowMatcher:
             'trans_sc': trans_sc,
             'aatypes_sc': aatypes_sc,
             'hotspots': hotspots,
-            'ss_type': ss_type,
             'esm2_embedding': esm_embedding
         }
 
@@ -1702,31 +1301,6 @@ class FlowMatcher:
                 #     # 减去梯度，把重叠的原子推开
                 #     # print(torch.sum(grad_clash_int, dim=[1,2]))
                 #     pred_trans_1 = pred_trans_1 - internal_clash_scale * grad_clash_int
-
-                # 2. 新增：减少 Loop 的紧凑度引导 (Secondary Structure Guidance)
-                # use_ss_guidance = True
-                # ss_scale_base = 0.5  # 基础强度，可以调节 (建议 0.1 - 1.0)
-                #
-                # if use_ss_guidance:
-                #     # 【重要】时间调度：在纯噪声阶段(t接近0)预测的x_1极不准确，此时加引导会破坏生成
-                #     # 我们让引导强度随着去噪过程(t_1 接近 1)逐渐增强
-                #     current_t_val = t_1.item() # t_1 是从 min_t 到 1 递增的
-                #
-                #     # 只有在去噪的中后期（比如 t > 0.3）才开始施加减少 Loop 的约束
-                #     if current_t_val > 0.3:
-                #         # 强度随时间动态缩放 (越到后面管得越严)
-                #         dynamic_ss_scale = ss_scale_base * (current_t_val ** 2)
-                #
-                #         grad_ss = self.compute_ss_grad(
-                #             pred_trans_1,
-                #             m_binder,
-                #             dist_thresh_3=6.5, # 阈值越小，结构越紧凑，Loop越少
-                #             dist_thresh_4=7.5
-                #         )
-                #         # 注意：是要降低能量，所以是减去梯度
-                #         pred_trans_1 = pred_trans_1 - dynamic_ss_scale * grad_ss
-
-                # pred_trans_1 = pred_trans_1
 
             pred_logits_for_input = pred_logits_1.clone()
             pred_logits_for_input[:, :, 20] = -1e9
@@ -1997,138 +1571,6 @@ def get_init_launch_pos_idp(receptor_coords, hotspot_indices, device, push_dist=
     # 6. 生成发射点
     launch_pos = hotspot_center + outward_dir * push_dist
 
-    return launch_pos
-
-
-def get_init_launch_pos(receptor_coords, hotspot_indices, device, push_dist=10.0):
-    """
-    计算 Binder 发射点 (Launch Position)，仅基于局部几何特征。
-
-    逻辑参考 RFdiffusion3 Section 3.2:
-    1. 计算 Hotspot 的几何中心 (Hotspot Center)。
-    2. 找到所有距离 Hotspot 中心 12 Angstrom 以内的受体原子 (Context Atoms)。
-    3. 计算 Context Atoms 的中心 (Context Center)。
-    4. 构建向量: Context Center -> Hotspot Center (即从局部内部指向表面)。
-    5. 沿该向量向外延伸 push_dist (默认 10A)。
-    """
-
-    # 1. 获取 Hotspot 原子坐标并计算中心
-    # hotspot_indices 可能是 list 或 tensor，统一转为 tensor 处理
-    if isinstance(hotspot_indices, list):
-        hotspot_indices = torch.tensor(hotspot_indices, device=device)
-
-    hotspot_coords = receptor_coords[hotspot_indices] # (K, 3)
-    hotspot_center = torch.mean(hotspot_coords, dim=0) # (3,)
-
-    # 2. 定义局部 Context (12A 范围内的受体原子)
-    # 计算受体所有原子到 hotspot_center 的距离
-    dists = torch.norm(receptor_coords - hotspot_center, dim=-1)
-
-    # 筛选出 < 12A 的原子作为"局部环境"
-    # 这里的 mask 自动排除了远离结合位点的受体部分
-    local_mask = dists < 12.0
-
-    # 3. 计算 Context Center (局部内部中心)
-    if local_mask.sum() > 0:
-        context_center = torch.mean(receptor_coords[local_mask], dim=0)
-    else:
-        # Fallback (极罕见): 如果除了 hotspot 自己周围没有任何原子
-        # 这种情况下很难定义"向外"，只能回退到整体质心或随机方向
-        context_center = torch.mean(receptor_coords, dim=0)
-
-    # 4. 构建方向向量 (从内部指向表面)
-    # Vector = Surface(Hotspot) - Interior(Context)
-    outward_vec = hotspot_center - context_center
-    dist = torch.norm(outward_vec)
-
-    # 5. 处理向量归一化
-    if dist < 1e-3:
-        # 如果 Context Center 和 Hotspot Center 重合 (例如受体非常小或对称)
-        # 此时方向未定义，给一个默认的随机方向或 Z 轴方向
-        outward_dir = torch.tensor([1.0, 0.0, 0.0], device=device)
-    else:
-        outward_dir = outward_vec / dist
-
-    # 6. 计算最终发射点
-    # RFdiffusion3 文档中提到: "extended an additional 10 A from the mean position of the hotspots"
-    launch_pos = hotspot_center + outward_dir * push_dist
-
-    return launch_pos
-
-def get_init_launch_pos3(receptor_coords, hotspot_indices, device, push_dist=10.0):
-    """
-    计算发射点位置。
-    这个点将成为新的坐标原点 (0,0,0)。
-    为了把 Receptor 推开，这个点应该位于 Receptor 结合口袋的'外部前方'。
-
-    Args:
-        push_dist (float): 向外推的距离 (Angstroms).
-                           RFdiffusion3 建议 10A 左右，给 Binder 留出空间。
-    """
-    # 1. 提取口袋原子坐标
-    hotspot_coords = receptor_coords[hotspot_indices]
-
-    # 2. 计算口袋表面的中心 (Surface Center)
-    pocket_center = torch.mean(hotspot_coords, dim=0)
-
-    # 3. 计算受体整体的质心 (Body Center)
-    # 注意：这里用整个 receptor_coords 计算，代表蛋白的"肚子"
-    body_center = torch.mean(receptor_coords, dim=0)
-
-    # 4. 计算向外的方向向量 (从肚子指向口袋)
-    outward_vec = pocket_center - body_center
-    dist = torch.norm(outward_vec)
-
-    if dist < 1e-3:
-        # 极罕见情况：口袋就在质心（可能是个球壳蛋白？），随便给个方向
-        outward_dir = torch.tensor([1.0, 0.0, 0.0], device=device)
-    else:
-        outward_dir = outward_vec / dist
-
-    # 5. 计算最终的发射点 (Launch Position)
-    # 这是我们希望 Binder 生成的中心点
-    # 它位于口袋中心沿着法线向外 push_dist 的位置
-    launch_pos = pocket_center + outward_dir * push_dist
-
-    return launch_pos
-
-
-def get_init_launch_pos2(receptor_coords, hotspot_indices, device):
-    """
-    计算  Binder 初始质心 (Launch Position)。
-    逻辑: 从 Context 中心指向 Hotspot 中心，向外延伸 10 Angstrom。
-    """
-    # receptor_coords: (N, 3) - 单个样本的 receptor 坐标
-    # hotspot_indices: list or tensor - receptor 上 hotspot 的残基索引
-
-    if hotspot_indices is None or len(hotspot_indices) == 0:
-        # 如果没有指定 hotspot，退化为使用受体质心并在随机方向延伸（或者直接放在受体质心附近）
-        # 这里为了简单，返回受体质心 (不推荐，建议必须指定 hotspot)
-        return receptor_coords.mean(dim=0)
-
-    # 1. 获取 Hotspot 原子坐标
-    hotspot_coords = receptor_coords[hotspot_indices] # (K, 3)
-    hotspot_center = hotspot_coords.mean(dim=0)       # (3,)
-
-    # 2. 获取 Context 原子 (距离 Hotspot 中心 12A 以内的受体原子)
-    # 用来确定受体“内部”在哪里
-    dists = torch.norm(receptor_coords - hotspot_center, dim=-1)
-    context_mask = dists < 12.0
-    if context_mask.sum() == 0:
-        context_center = receptor_coords.mean(dim=0) # Fallback
-    else:
-        context_center = receptor_coords[context_mask].mean(dim=0) # (3,)
-
-    # 3. 构建方向向量: Context -> Hotspot (指向口袋外部)
-    vector = hotspot_center - context_center
-    norm = torch.norm(vector)
-    if norm < 1e-6:
-        direction = torch.tensor([1.0, 0.0, 0.0], device=device) # Fallback direction
-    else:
-        direction = vector / norm
-
-    # 4. 外推 10A
-    launch_pos = hotspot_center + direction * 10.0
     return launch_pos
 
 

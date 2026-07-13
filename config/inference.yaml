@@ -1,5 +1,6 @@
 defaults:
   - chordflow
+  - _self_
 
 task: binder_design
 save_dir: outputs/inference
@@ -28,3 +29,7 @@ inference:
   num_designs: 24
   seed: random
   ckpt_path: ckpt/ChordFlow.ckpt
+  max_hotspots: 8
+  auto_hotspot_count: 1
+  exposed_fraction: 0.25
+  interface_distance_threshold: 8.0

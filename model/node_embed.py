@@ -83,7 +83,6 @@ class NodeEmbedder(nn.Module):
             self,
             aatypes_t: torch.Tensor,
             aatypes_sc: torch.Tensor,
-            ss_type: torch.Tensor,
             res_idx: torch.Tensor,
             chain_idx: torch.Tensor,
             so3_t: torch.Tensor,

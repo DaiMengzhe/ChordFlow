@@ -1,5 +1,4 @@
 import os
-import GPUtil
 import torch
 import hydra
 from omegaconf import DictConfig, OmegaConf
@@ -10,6 +9,7 @@ from data.BinderDataset import BaseDataset, dataset_creation, BinderDataModule
 from model.chordflow_module import ChordFlowModule
 from pytorch_lightning.callbacks import ModelCheckpoint
 import pytorch_lightning as pl
+from utils.device_utils import available_cuda_device_indices
 
 
 
@@ -30,7 +30,7 @@ def get_pylogger(name=__name__) -> logging.Logger:
 
 
 def get_available_device(num_device):
-    return GPUtil.getAvailable(order='memory', limit=8)[:num_device]
+    return available_cuda_device_indices(num_device)
 
 
 log = get_pylogger(__name__)

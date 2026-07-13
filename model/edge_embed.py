@@ -104,8 +104,6 @@ class EdgeEmbedder2(nn.Module):
     def forward(self,
                 prot_node_embed,
                 trans_t, trans_sc, chain_nb,
-                ss_type,
-
                 res_idx, edge_mask, fixed_mask=None):
         """
         Args:
@@ -158,10 +156,6 @@ class EdgeEmbedder2(nn.Module):
         pair_feats.append(fixed_feats)
         rel_chain = (chain_nb[:, :, None] == chain_nb[:, None, :]).float()
         pair_feats.append(rel_chain[..., None].reshape([batch_size, num_res ** 2, -1]))
-
-        # ss_type_one_hot = F.one_hot(ss_type.long(), num_classes=3).float()
-
-        # pair_feats.append(self._cross_concat(ss_type_one_hot, batch_size, num_res))
 
         edge_embed = torch.concat(pair_feats, dim=-1)
         # edge_embed = self.edge_linear(edge_embed)

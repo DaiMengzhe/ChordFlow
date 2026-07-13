@@ -1,158 +1,21 @@
-import random
 import torch
-import tree
 import numpy as np
 import pandas as pd
 import logging
 import math
-import abc
 import pickle
 import os
-from Bio.PDB.Polypeptide import is_aa
-from Bio.PDB import PDBParser
 from torch.utils.data import Dataset, DataLoader, Sampler
 from torch.utils.data.distributed import DistributedSampler, dist
 from typing import Any
 # from lightning import LightningDataModule
 from collections import defaultdict
-from torch_geometric.data import HeteroData
 from torch.utils.data._utils.collate import default_collate
 from typing import List, Iterator
 import pytorch_lightning as pl
 
-
-import re
-
-
-class SecondaryStructureEncoder:
-    """
-    一个完整的模块，用于解析DSSP报告，将多条链的二级结构序列合并、
-    映射为单一的整数张量，并为Embedding层做准备。
-    """
-
-    def __init__(self):
-        # 1. 扩充词汇表，加入 <sep> 作为链之间的分隔符
-        self.vocab = ['H', 'E', 'L']  # H=0, E=1, L=2, <sep>=3, <pad>=4
-
-        # 自动创建映射字典
-        self.token_to_idx = {token: i for i, token in enumerate(self.vocab)}
-        self.idx_to_token = {i: token for i, token in enumerate(self.vocab)}
-
-        # 获取关键token的索引
-        self.vocab_size = len(self.vocab)
-        # self.pad_idx = self.token_to_idx['<pad>']
-        # self.sep_idx = self.token_to_idx['<sep>']
-
-        # print("编码器初始化成功！")
-        # print(f"词汇表: {self.token_to_idx}")
-        # print(f"词汇表大小: {self.vocab_size}")
-
-    def parse_dssp_report(self, filepath: str) -> dict:
-        """解析 DSSP 报告文件（此方法不变）。"""
-        # ... (代码与之前版本完全相同，这里省略以保持简洁)
-        chain_sequences = defaultdict(list)
-        current_chain = None
-        is_parsing_sequence = False
-        with open(filepath, 'r', encoding='utf-8') as f:
-            for line in f:
-                line = line.strip()
-                if not line: continue
-                chain_match = re.match(r'# --- 链 (\w) ---', line)
-                if chain_match:
-                    current_chain = chain_match.group(1)
-                    is_parsing_sequence = False
-                    continue
-                if line == '二级结构序列:':
-                    if current_chain: is_parsing_sequence = True
-                    continue
-                if line.startswith('摘要统计:') or line.startswith('---'):
-                    is_parsing_sequence = False
-                    continue
-                if is_parsing_sequence and current_chain:
-                    chain_sequences[current_chain].append(line)
-        return {chain: "".join(seq_parts) for chain, seq_parts in chain_sequences.items()}
-
-    def _encode_string(self, sequence_str: str) -> list[int]:
-        """内部辅助函数，将字符串转为整数列表。"""
-        return [self.token_to_idx[token] for token in sequence_str]
-
-    def decode(self, tensor: torch.Tensor) -> str:
-        """将整数张量解码回二级结构字符串（此方法不变）。"""
-        token_sequence = [self.idx_to_token[idx.item()] for idx in tensor]
-        return "".join(token_sequence)
-
-    def combine_and_encode(self, parsed_chains: dict, chain_order: list[str]) -> torch.Tensor:
-        """
-        2. 新增的核心方法：将多条链合并并编码成一个张量。
-
-        Args:
-            parsed_chains (dict): `parse_dssp_report` 方法返回的字典。
-            chain_order (list[str]): 指定链的合并顺序，例如 ['A', 'B']。
-
-        Returns:
-            torch.Tensor: 代表整个复合物的单一整数张量。
-        """
-        combined_sequence = []
-        for i, chain_id in enumerate(chain_order):
-            if chain_id not in parsed_chains:
-                raise ValueError(f"在文件中未找到链 '{chain_id}'")
-
-            # 添加链的序列
-            combined_sequence.extend(list(parsed_chains[chain_id]))
-
-            # 如果不是最后一条链，则在后面添加分隔符
-            # if i < len(chain_order) - 1:
-            #     combined_sequence.append('<sep>')
-
-        # 将组合后的列表（包含<sep>）转换为整数列表
-        integer_sequence = [self.token_to_idx[token] for token in combined_sequence]
-
-        return torch.tensor(integer_sequence, dtype=torch.long)
-
-ss_encoder = SecondaryStructureEncoder()
-
-def remove_disconnected_surface_nodes(data, inplace=True):
-    """
-    Removes disconnected surface nodes from a HeteroData object.
-
-    Parameters:
-    - data (HeteroData): The input data object.
-    - inplace (bool): Whether to modify the data in place or return a new copy.
-
-    Returns:
-    - HeteroData or None: The modified data object if not inplace, otherwise None.
-    """
-    if not inplace:
-        data = data.clone()
-
-    # Step 1: Identify connected surface nodes
-    connected_surface_nodes = data['receptor', 'inter', 'surface'].edge_index[1].unique()
-
-    # Step 2: Create a mapping from original to new node indices
-    node_map = torch.zeros(data['surface'].num_nodes, dtype=torch.long)
-    node_map[connected_surface_nodes] = torch.arange(len(connected_surface_nodes))
-
-    # Step 3: Update surface node features
-    surface_data = data['surface']
-    surface_data['hp'] = surface_data['hp'][connected_surface_nodes]
-    surface_data['hbond'] = surface_data['hbond'][connected_surface_nodes]
-    surface_data['pos'] = surface_data['pos'][connected_surface_nodes]
-
-    # Step 4: Remove 'center' and 'norm' fields if they exist
-    if 'center' in surface_data:
-        surface_data.pop('center')
-    if 'norm' in surface_data:
-        surface_data.pop('norm')
-
-    # Step 5: Remap edge indices for the ('receptor', 'inter', 'surface') edge type
-    edge_index_surface = data['receptor', 'inter', 'surface'].edge_index[1]
-    new_edge_index_surface = node_map[edge_index_surface]
-    data['receptor', 'inter', 'surface'].edge_index[1] = new_edge_index_surface
-
-    # Step 6: Update the number of surface nodes
-    # surface_data.num_nodes = len(connected_surface_nodes)
-
-    return data
+from data.conditioning import interface_hotspot_mask
+from utils.tree_utils import map_structure
 
 
 
@@ -189,16 +52,6 @@ def _process_csv_row(processed_file_path, esm2_path):
     if torch.isnan(trans_1).any() or torch.isnan(rotmats_1).any():
         raise ValueError(f'Found NaNs in {processed_file_path}')
 
-    # surfs, receptor, edge_index = data1['surface'], data1['receptor'], data1['receptor', 'inter', 'surface'].edge_index
-
-    # surface, surf_rec_edges = surf_data['surface'], surf_data['receptor', 'inter', 'surface'].edge_index  # 从0开始
-    #
-    # surf_feats_1 = surface['hp']
-    # surf_feats_2 = surface['hbond']
-    #
-    # surf_feats = torch.cat([surf_feats_1, surf_feats_2], dim=-1)
-    #
-    # surf_pos = surface['pos']
     length_receptor = prot_feats['length_receptor'] - 1
 
 
@@ -244,12 +97,6 @@ def _process_csv_row(processed_file_path, esm2_path):
         'length_receptor': length_receptor,
         'bb_pos': bb_positions.float(),
         'esm2_embedding': esm2_embedding,
-        # 'torsion_angles_sin_cos': prot_feats['torsion_angles_sin_cos'][:, 0],
-        # 'alt_torsion_angles_sin_cos': prot_feats['alt_torsion_angles_sin_cos'],
-        # 'atom37_pos': atom37_pos,  # [N CA C O]
-        # 'surf_feats': surf_feats,
-        # 'surf_pos': surf_pos,
-        # 'surf_rec_edges': torch.tensor(surf_rec_edges),
     }
 
     # selected_slices = [atom37[i, :length] for i, length in enumerate(receptor_len)]
@@ -283,114 +130,59 @@ def _process_csv_row(processed_file_path, esm2_path):
     #     if isinstance(value, (map, filter)):
     #         print(f"Generator object found in key: {key}")
 
-    # input_feats = tree.map_structure(
-    #     lambda x: torch.tensor(x, dtype=torch.long) if isinstance(x, np.ndarray) and x.dtype in [np.int32,
-    #                                                                                              np.int64] else torch.tensor(
-    #         x, dtype=torch.float32) if not isinstance(x, torch.Tensor) else x,
-    #     input_feats
-    # )
-
-    input_feats = tree.map_structure(
+    input_feats = map_structure(
         lambda x: torch.as_tensor(x, dtype=torch.long) if isinstance(x, np.ndarray) and x.dtype in [np.int32,
                                                                                                     np.int64] else torch.as_tensor(
             x, dtype=torch.float32) if not isinstance(x, torch.Tensor) else x,
         input_feats
     )
 
-    # input_feats.update({'surf_graph': remove_disconnected_surface_nodes(surf_data)})
     return input_feats
-
-
-def _process_surf_select(index_dices, seq_len):
-    # TODO：后续几轮训练可以更改这里的surface_type  选择概率来做  或者随机抽选几个surface
-    # print('seq_len:', seq_len)
-    # print(index_dices[0].shape)
-
-    surface_type = torch.zeros(seq_len, dtype=torch.int)
-
-    contact_indices = index_dices[0].unique()
-
-    # print(contact_indices)
-    if random.random() < 0.5:
-        sample_ratio = random.uniform(0.3, 0.7)
-        num_samples = max(1, int(len(contact_indices) * sample_ratio))
-
-        selected_indices = contact_indices[torch.randperm(len(contact_indices))[: num_samples]]
-
-        # print('surface_type[selected_indices]:', surface_type[selected_indices])
-
-        # print('select: ', selected_indices)
-
-        surface_type[selected_indices] = 1
-        # print('surface_type:', surface_type.shape)
-
-    else:
-        surface_type[contact_indices] = 1
-
-
-
-    return surface_type
-
-
-# def _process_surf_row(surf_file_path, seq_len):
-#     # TODO：后续几轮训练可以更改这里的surface_type  选择概率来做  或者随机抽选几个surface
-#
-#     surface_type = torch.zeros(seq_len, dtype=torch.int)
-#     with open(surf_file_path, 'r') as f:
-#         for line in f:
-#             index = int(line.strip())
-#             if 0 < index < seq_len:
-#                 surface_type[index - 1] = 1
-#
-#     return surface_type
-# TODO: 下面函数需要严格对应
-def _process_surf_row(surf_file_path, seq_len):
-    surface_type = torch.zeros(seq_len, dtype=torch.int)
-    pdbparser = PDBParser(QUIET=True)
-    structure = pdbparser.get_structure('PDB', surf_file_path)
-    residue_numbers = []
-
-    for model in structure:
-        for chain in model:
-            for residue in chain:
-                if is_aa(residue):
-                    res_id = residue.get_id()
-                    seq_num = res_id[1]
-                    residue_numbers.append(seq_num)
-                    if random.random() > 0.5:
-                        surface_type[seq_num - 1] = 1
-
-
-    return surface_type
 
 
 
 class BaseDataset(Dataset):
+    REQUIRED_MANIFEST_COLUMNS = {
+        'combined_path',
+        'embedding_path',
+        'seq_len',
+    }
+
     def __init__(
             self,
             *,
             dataset_cfg,
             is_training,
-            # task,
     ):
         self._log = logging.getLogger(__name__)
         self._is_training = is_training
         self._dataset_cfg = dataset_cfg
-        # self.task = task
 
-        # 读取csv文件
         self.raw_csv = pd.read_csv(self.dataset_cfg.csv_path)
+        missing_columns = sorted(
+            self.REQUIRED_MANIFEST_COLUMNS.difference(self.raw_csv.columns)
+        )
+        if missing_columns:
+            raise ValueError(
+                "Training manifest is missing required columns: "
+                + ", ".join(missing_columns)
+            )
 
-        # 筛选csv文件  可选选择长度等
+        ignored_legacy_columns = sorted(
+            {'ss_path', 'surface_path'}.intersection(self.raw_csv.columns)
+        )
+        if ignored_legacy_columns:
+            self._log.info(
+                "Ignoring legacy manifest columns: %s",
+                ", ".join(ignored_legacy_columns),
+            )
+
         metadata_csv = self._filter_metadata(self.raw_csv)
-        # 简单排个序
         metadata_csv = metadata_csv.sort_values(
             'seq_len', ascending=False)
 
-        # 分割数据集
         self._create_split(metadata_csv)
         self._cache = {}
-        self._rng = np.random.default_rng(seed=self._dataset_cfg.seed)
 
     @property
     def is_training(self):
@@ -407,7 +199,6 @@ class BaseDataset(Dataset):
         self._cache.clear()
 
 
-    @abc.abstractmethod
     def _filter_metadata(self, raw_csv: pd.DataFrame) -> pd.DataFrame:
         return raw_csv
 
@@ -483,33 +274,18 @@ class BaseDataset(Dataset):
 
     def process_csv_row(self, csv_row):
         path = csv_row['combined_path']
-        surf_path = csv_row['surface_path']
-
-        dssp_path = csv_row['ss_path'] # TODO: 假设存在
-
         esm2_path = csv_row['embedding_path']
-
-        seq_len = csv_row['seq_len']
-        # Large protein files are slow to read. Cache them.
-        # use_cache = seq_len > self._dataset_cfg.cache_num_res
         use_cache = False
-        # if use_cache and path in self._cache:
-        #     return self._cache[path]
 
         processed_row = _process_csv_row(path, esm2_path)
-        surface_type = _process_surf_row(surf_path, seq_len)  # surface type 1 or 0 [N,] 1 is surface 0 is not
-        processed_row['hotspots'] = surface_type
-
-
-
-        parsed_data = ss_encoder.parse_dssp_report(dssp_path)
-        chain_order_to_combine = ['A', 'B']
-        combined_tensor = ss_encoder.combine_and_encode(
-            parsed_chains=parsed_data,
-            chain_order=chain_order_to_combine
+        processed_row['hotspots'] = interface_hotspot_mask(
+            processed_row['trans_1'],
+            processed_row['length_receptor'],
+            distance_threshold=float(
+                self._dataset_cfg.get('hotspot_distance_threshold', 8.0)
+            ),
+            max_hotspots=self._dataset_cfg.get('max_hotspots', 8),
         )
-        processed_row['ss_type'] = combined_tensor
-
 
         if use_cache:
             self._cache[path] = processed_row
@@ -1041,8 +817,6 @@ class PaddingCollate(object):
 
 
     def _get_pad_value(self, key):
-        # if key == 'sidechain_graph':
-        #     return HeteroData()
         return self.pad_value
 
 
@@ -1050,16 +824,6 @@ class PaddingCollate(object):
         keys = self._get_common_keys(data_list)
 
         self.no_padding_key = ['length_all', 'length_binder', 'length_receptor', 'path_basename']
-
-        # receptor_surfs = []
-        # for data in data_list:
-        #     sidechain_graph = data['sidechain_graph']
-        #     # new_graph = self.convert_data_structure(surf_graph)
-        #     receptor_surfs.append(sidechain_graph)
-        #
-        # receptor_surfs = Batch.from_data_list(receptor_surfs)
-
-        # keys.remove('sidechain_graph')
 
         max_length = max([data['fixed_mask'].size(0) for data in data_list])
 
@@ -1071,105 +835,3 @@ class PaddingCollate(object):
             data_list_padded.append(data_padded)
 
         return default_collate(data_list_padded)
-
-
-
-class PaddingCollate1(object):
-
-    def __init__(self, pad_value=0):
-        self.pad_value = pad_value
-
-
-    @staticmethod
-    def _pad_last(x, n, value):
-        if isinstance(x, torch.Tensor):
-            assert x.size(0) <= n
-            if x.size(0) == n:
-                return x
-            pad_size = [n - x.size(0)] + list(x.shape[1:])
-            pad = torch.full(pad_size, fill_value=value, dtype=x.dtype, device=x.device)
-            return torch.cat([x, pad], dim=0)
-        elif isinstance(x, list):
-            pad = [value] * (n - len(x))
-            return x + pad
-        return x
-
-
-    @staticmethod
-    def _get_pad_mask(l, n):
-        return torch.cat([torch.ones([l], dtype=torch.bool), torch.zeros([n - l], dtype=torch.bool)], dim=0)
-
-
-    @staticmethod
-    def _get_common_keys(list_of_dict):
-        keys = set(list_of_dict[0].keys())
-        return keys
-
-
-    @staticmethod
-    def convert_data_structure(data):
-        edge_types_to_remove = []
-        for edge_type in data.edge_types:
-            # if isinstance(edge_type, str):
-            #     s = edge_type.strip('()')
-            #     parts = s.split(', ')
-            new_edge_type = ('receptor', 'inter', 'surface')
-            data[new_edge_type] = data[edge_type]
-            edge_types_to_remove.append(edge_type)
-
-        for et in edge_types_to_remove:
-            del data[et]
-
-        return data
-
-
-    def _get_pad_value(self, key):
-        if key == 'surf_graph':
-            return HeteroData()
-        return self.pad_value
-
-
-    def __call__(self, data_list):
-        keys = self._get_common_keys(data_list)
-
-        self.no_padding_key = ['length_all', 'length_binder', 'length_receptor', 'path_basename']
-
-        # receptor_surfs = []
-        # for data in data_list:
-        #     surf_graph = data['surf_graph']
-        #     # new_graph = self.convert_data_structure(surf_graph)
-        #     receptor_surfs.append(surf_graph)
-
-        # receptor_surfs = Batch.from_data_list(receptor_surfs)
-
-        # keys.remove('surf_graph')
-
-        max_length = max([data['fixed_mask'].size(0) for data in data_list])
-
-        data_list_padded = []
-
-        for data in data_list:
-            data_padded = {k: self._pad_last(v, max_length, value=self._get_pad_value(k)) if k not in self.no_padding_key else v for k, v in data.items() if k in keys}  # 去部分
-            data_padded['res_mask'] = (self._get_pad_mask(data['fixed_mask'].size(0), max_length))
-            data_list_padded.append(data_padded)
-
-        return default_collate(data_list_padded)
-
-
-        # for key in keys:
-        #     key_list = [data[key] for data in data_list]
-
-
-
-        # for key in keys:
-        #     if key == 'surf_graph':
-        #
-        #
-        #         batch[key] = Batch.from_data_list([data[key] for data in data_list])
-        #     else:
-        #         batch[key] = self._pad_last([data[key] for data in data_list], n=len(data_list), value=self._get_pad_value(key))
-
-        # return batch
-
-
-    # 只需要处理 graph  其余的氨基酸长度一致情况下不需要padding

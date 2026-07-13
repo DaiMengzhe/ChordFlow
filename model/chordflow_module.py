@@ -28,8 +28,13 @@ from Bio.SeqUtils import seq1
 
 
 
-from pdbfixer import PDBFixer
-from openmm.app import PDBFile, PDBxFile
+try:
+    from pdbfixer import PDBFixer
+    from openmm.app import PDBFile, PDBxFile
+except ImportError:
+    PDBFixer = None
+    PDBFile = None
+    PDBxFile = None
 import wandb
 from data.atom2pdb import atom37_to_pdb
 from data.common import residue_constants, so3_utils
@@ -737,7 +742,6 @@ class ChordFlowModule(pl.LightningModule):
             residue_idx=None, chain_idx=None,
             esm_embedding=receptor_batch['esm2_embedding'],
             hotspots=receptor_batch['hotspots'],
-            ss_type=receptor_batch['ss_type'],
         )
 
         atom37_pos = prot_traj[-1].cpu().numpy()
@@ -907,7 +911,6 @@ class ChordFlowModule(pl.LightningModule):
             chain_idx=receptor_batch['chain_idx'],
             esm_embedding=receptor_batch['esm2_embedding'],
             hotspots=receptor_batch['hotspots'],
-            ss_type=receptor_batch['ss_type'],
             # Flags
             forward_predict=is_forward_predict,
             inverse_design=is_inverse_design,

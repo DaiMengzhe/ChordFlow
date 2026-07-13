@@ -21,7 +21,7 @@ from typing import List, Mapping, Tuple
 import torch
 import enum
 import numpy as np
-import tree
+from utils.tree_utils import map_structure
 
 
 
@@ -1316,7 +1316,7 @@ chi_atom_2_one_hot = chi_angle_atom(2)
 
 # An array like chi_angles_atoms but using indices rather than names.
 chi_angles_atom_indices = [chi_angles_atoms[restype_1to3[r]] for r in restypes]
-chi_angles_atom_indices = tree.map_structure(
+chi_angles_atom_indices = map_structure(
     lambda atom_name: atom_order[atom_name], chi_angles_atom_indices)
 chi_angles_atom_indices = np.array([
     chi_atoms + ([[0, 0, 0, 0]] * (4 - len(chi_atoms)))

@@ -9,7 +9,7 @@ paths:
 
 target:
   sequence: "DSVRVLRQISN"
-  ss_tendency: "EEEEEEEEEEE"
+  ss_tendency: null
   target_chain: A
   binder_chain: B
 

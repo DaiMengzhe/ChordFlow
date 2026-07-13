@@ -5,6 +5,8 @@ dataset:
   num_eval_lengths: 8
   samples_per_eval_length: 5
   cache_num_res: 0
+  hotspot_distance_threshold: 8.0
+  max_hotspots: 8
   dataloader_cfg:
     num_workers: 4
     prefetch_factor: 2
@@ -93,7 +95,6 @@ model:
   task: binder_design
   aatype_tokens: 21
   node_embed:
-    hotspots: True
     feat_dim: 16
     node_input_dim: 470
     node_hidden_dim: 256
@@ -112,16 +113,6 @@ model:
     min_bin: 1e-5
     max_bin: 20.0
     embed_self_conditioning: True
-  interact:
-    in_dim: 128
-    hidden_dim: 16
-    out_dim: 128
-    num_layers: 3
-    num_heads: 8
-    dropout: 0.0
-    edge_dim: 16
-    D_max: 30
-    num_rbf: 16
   binder_design:
     depth: 8
     aatype_pred_num_tokens: 21

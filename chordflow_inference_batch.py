@@ -3,15 +3,14 @@ import os
 import time
 import glob
 import json
+import random
 import numpy as np
 import hydra
 import torch
-import GPUtil
-import tree
 from pytorch_lightning import Trainer
 from omegaconf import DictConfig
 from pytorch_lightning.utilities.rank_zero import rank_zero_only
-from Bio.PDB import PDBParser, PDBIO, Select, NeighborSearch
+from Bio.PDB import PDBParser
 from Bio.PDB.Polypeptide import is_aa, three_to_index, index_to_one
 import warnings
 from pathlib import Path
@@ -19,7 +18,13 @@ from pathlib import Path
 from model.chordflow_module import ChordFlowModule
 from data.binder_prepare import inference_prepare
 from data.BinderDataset import PaddingCollate
-from data.atom2pdb import atom37_to_pdb
+from data.conditioning import (
+    exposed_hotspot_mask,
+    hotspot_mask_from_positions,
+    interface_hotspot_mask,
+)
+from utils.tree_utils import map_structure
+from utils.device_utils import available_cuda_device_indices
 import esm
 
 
@@ -66,85 +71,6 @@ def get_pylogger(name=__name__) -> logging.Logger:
     for level in logging_levels:
         setattr(logger, level, rank_zero_only(getattr(logger, level)))
     return logger
-
-
-def _process_surf_row(surf_file_path, seq_len):
-    surface_type = torch.zeros(seq_len, dtype=torch.int)
-    pdbparser = PDBParser(QUIET=True)
-    structure = pdbparser.get_structure('PDB', surf_file_path)
-    seen_residues = set()
-    for model in structure:
-        for chain in model:
-            for residue in chain:
-                if residue:
-                    res_id = residue.get_id()
-                    if res_id[0] != ' ':
-                        continue
-                    seq_num = res_id[1]
-                    if seq_num not in seen_residues:
-                        if 0 < seq_num <= seq_len:
-                            surface_type[seq_num - 1] = 1
-                            seen_residues.add(seq_num)
-    return surface_type
-
-
-class PocketSelect(Select):
-    def __init__(self, target_chain_id, residue_list):
-        self.target_chain_id = target_chain_id
-        self.residue_set = set(residue_list)
-    def accept_chain(self, chain):
-        if chain.get_id() == self.target_chain_id: return 1
-        return 0
-    def accept_residue(self, residue):
-        if residue.get_id()[0] != ' ': return 0
-        seq_id = residue.get_id()[1]
-        if seq_id in self.residue_set: return 1
-        return 0
-
-
-def get_pocket_residues_and_save(original_pdb_path, output_pocket_path, dist_threshold=6.0):
-    parser = PDBParser(QUIET=True)
-    structure = parser.get_structure("complex", original_pdb_path)
-    model = structure[0]
-    try:
-        chain_a = model['A']
-        chain_b = model['B']
-    except KeyError as e:
-        print("Error: chain not found in PDB file.")
-        return None, 0
-    atoms_b = []
-    for res in chain_b:
-        if 'CA' in res: atoms_b.append(res['CA'])
-    if not atoms_b:
-        print("Error: no CA atoms found in chain B.")
-        return None, 0
-
-    ns = NeighborSearch(atoms_b)
-    pocket_residue_ids = []
-    max_seq_num = 0
-    for res in chain_a:
-        if 'CA' in res:
-            if res.get_id()[1] > max_seq_num:
-                max_seq_num = res.get_id()[1]
-            atom_a = res['CA']
-            nearby_atoms = ns.search(atom_a.get_coord(), dist_threshold, level='A')
-            if len(nearby_atoms) > 0:
-                pocket_residue_ids.append(res.get_id()[1])
-
-    if len(pocket_residue_ids) > 0:
-        io = PDBIO()
-        io.set_structure(structure)
-        selector = PocketSelect(target_chain_id='A', residue_list=pocket_residue_ids)
-        io.save(output_pocket_path, selector)
-    return pocket_residue_ids, max_seq_num
-
-
-def extract_residues(pdb_file, residue_list, output_path):
-    parser = PDBParser(QUIET=True)
-    structure = parser.get_structure("pdb_structure", pdb_file)
-    io = PDBIO()
-    io.set_structure(structure)
-    io.save(output_path, PocketSelect(target_chain_id='A', residue_list=residue_list))
 
 
 torch.set_float32_matmul_precision('high')
@@ -197,7 +123,7 @@ class InferenceRunner:
         self.inference_cfg = cfg.inference
         ckpt_path = cfg.inference.ckpt_path
 
-        self.devices = GPUtil.getAvailable(order='memory', limit=8)[:self.inference_cfg.num_gpus]
+        self.devices = available_cuda_device_indices(self.inference_cfg.num_gpus)
         log.info(f"Using devices: {self.devices}")
 
         self.trainer = Trainer(
@@ -218,7 +144,7 @@ class InferenceRunner:
     def inference_dir(self):
         return self.chordflow_module.inference_dir
 
-    def prepare_receptor(self, pdb_path, hotspots=None, hotspots_path=None, precomputed_esm=None):
+    def prepare_receptor(self, pdb_path, hotspots=None, precomputed_esm=None):
         task = self.inference_cfg.task
 
         if precomputed_esm is not None:
@@ -227,73 +153,58 @@ class InferenceRunner:
             esm_embedding = calc_esm_embed(receptor_path=pdb_path)
 
         output_chain_feats = inference_prepare(pdb_path, task=task)
-        length_receptor = output_chain_feats['length_receptor']
+        length_receptor = int(output_chain_feats['length_receptor'])
+        total_len = int(output_chain_feats['length_all'])
+        max_hotspots = self.inference_cfg.get('max_hotspots', 8)
 
-        if task == 'binder_design':
-            if hotspots is not None and not isinstance(hotspots, (list, np.ndarray)):
-                if len(hotspots) > 8: hotspots = hotspots[:8]
-            if hotspots is None:
-                hotspots = np.random.choice(output_chain_feats['residue_idx'], size=1, replace=False).tolist()
-
-            if hotspots_path is None:
-                basename = os.path.basename(pdb_path)
-                dirname = os.path.dirname(pdb_path)
-                hotspots_path = os.path.join(dirname, f'{basename.split(".")[0]}_hotspots.pdbs')
-                new_ori_path = os.path.join(dirname, f'{basename.split(".")[0]}_ori.pdbs')
-                ori_path = atom37_to_pdb(
-                    save_to=new_ori_path,
-                    atom_positions=output_chain_feats['atom_positions'].detach().cpu().numpy(),
-                    aatype=output_chain_feats['aatype_1'].detach().cpu().numpy(),
-                    chain_index=output_chain_feats['chain_idx'].detach().cpu().numpy(),
-                    no_indexing=True
-                )
-                extract_residues(ori_path, hotspots, hotspots_path)
-
-            surface_type_receptor = _process_surf_row(hotspots_path, length_receptor)
-            self.receptor_cache = {
-                'esm_embedding': esm_embedding,
-                'chain_feats': output_chain_feats,
-                'surface_type_receptor': surface_type_receptor,
-                'length_receptor': length_receptor
-            }
-
+        if hotspots is not None:
+            hotspot_mask = hotspot_mask_from_positions(
+                hotspots,
+                total_len,
+                receptor_len=length_receptor,
+                max_hotspots=max_hotspots,
+            )
+            source = 'user-provided positions'
+        elif task == 'binder_design':
+            hotspot_mask = exposed_hotspot_mask(
+                output_chain_feats['trans_1'],
+                length_receptor,
+                num_hotspots=int(
+                    self.inference_cfg.get('auto_hotspot_count', 1)
+                ),
+                exposed_fraction=float(
+                    self.inference_cfg.get('exposed_fraction', 0.25)
+                ),
+            )
+            source = 'automatic exposed-residue selection'
         elif task in ['inverse_design', 'forward_predict']:
-            length_binder = output_chain_feats['length_binder']
-            basename = os.path.basename(pdb_path)
-            dirname = os.path.dirname(pdb_path)
-            hotspots_path = os.path.join(dirname, f'{basename.split(".")[0]}_hotspots.pdb')
+            hotspot_mask = interface_hotspot_mask(
+                output_chain_feats['trans_1'],
+                length_receptor,
+                distance_threshold=float(
+                    self.inference_cfg.get('interface_distance_threshold', 8.0)
+                ),
+                max_hotspots=max_hotspots,
+            )
+            source = 'automatic receptor--binder interface detection'
+        else:
+            raise ValueError(f'Unknown task: {task}')
 
+        selected_positions = (
+            torch.nonzero(hotspot_mask[:length_receptor], as_tuple=False)
+            .flatten()
+            .add(1)
+            .tolist()
+        )
+        log.info(f'Hotspots from {source}: {selected_positions}')
 
-            if hotspots is not None and len(hotspots) > 0:
-                log.info(f"Inverse design using hotspots: {hotspots}")
-
-                new_ori_path = os.path.join(dirname, f'{basename.split(".")[0]}_ori.pdb')
-                ori_path = atom37_to_pdb(
-                    save_to=new_ori_path,
-                    atom_positions=output_chain_feats['atom_positions'].detach().cpu().numpy(),
-                    aatype=output_chain_feats['aatype_1'].detach().cpu().numpy(),
-                    chain_index=output_chain_feats['chain_idx'].detach().cpu().numpy(),
-                    no_indexing=True
-                )
-                extract_residues(ori_path, hotspots, hotspots_path)
-                surface_type = _process_surf_row(hotspots_path, length_receptor)
-
-            else:
-                pocket_ids, detected_seq_len = get_pocket_residues_and_save(pdb_path, hotspots_path, dist_threshold=6.0)
-
-                if pocket_ids:
-                    surface_type = _process_surf_row(hotspots_path, detected_seq_len)
-                else:
-                    log.warning(f"PDB {basename} has no detected interface; using empty hotspots.")
-                    surface_type = torch.zeros(length_receptor, dtype=torch.int)
-
-            self.receptor_cache = {
-                'esm_embedding': esm_embedding,
-                'chain_feats': output_chain_feats,
-                'surface_type_receptor': surface_type,
-                'length_receptor': length_receptor,
-                'length_binder': length_binder
-            }
+        self.receptor_cache = {
+            'esm_embedding': esm_embedding,
+            'chain_feats': output_chain_feats,
+            'hotspot_mask': hotspot_mask,
+            'length_receptor': length_receptor,
+            'length_binder': int(output_chain_feats['length_binder']),
+        }
 
 
     def run_sampling(self, binder_len=None):
@@ -301,7 +212,7 @@ class InferenceRunner:
         num_designs = self.inference_cfg.num_designs
         feats = self.receptor_cache['chain_feats']
         esm_embedding = self.receptor_cache['esm_embedding']
-        surface_type_receptor = self.receptor_cache['surface_type_receptor']
+        hotspot_mask = self.receptor_cache['hotspot_mask']
         length_receptor = self.receptor_cache['length_receptor']
 
         if task == 'binder_design':
@@ -323,34 +234,29 @@ class InferenceRunner:
             esm_dim = esm_embedding.shape[-1]
             binder_esm = np.zeros((binder_len_int, esm_dim), dtype=esm_embedding.dtype)
             full_esm_embedding = np.concatenate([esm_embedding, binder_esm], axis=0)
-            binder_surface = torch.zeros((binder_len_int,), dtype=surface_type_receptor.dtype)
-            full_surface_type = torch.cat([surface_type_receptor, binder_surface], dim=0)
-            full_ss_type = torch.ones(full_aatypes.shape[0], dtype=torch.int)
+            binder_hotspots = torch.zeros((binder_len_int,), dtype=hotspot_mask.dtype)
+            full_hotspot_mask = torch.cat([hotspot_mask, binder_hotspots], dim=0)
 
             processed_data = {
                 'aatypes_1': full_aatypes, 'rotmats_1': full_rotmats, 'trans_1': full_trans,
                 'chain_idx': full_chain_idx, 'residue_idx': full_res_idx,
                 'res_mask': torch.ones(full_aatypes.shape[0]), 'fixed_mask': full_fixed_mask,
                 'length_all': length_receptor + binder_len_int, 'length_binder': binder_len_int,
-                'length_receptor': length_receptor, 'hotspots': full_surface_type,
-                'esm2_embedding': full_esm_embedding, 'ss_type': full_ss_type,
+                'length_receptor': length_receptor, 'hotspots': full_hotspot_mask,
+                'esm2_embedding': full_esm_embedding,
             }
 
         elif task in ['inverse_design', 'forward_predict']:
-            binder_len_int = int(self.receptor_cache['length_binder'])
-            binder_surface = torch.zeros((binder_len_int,), dtype=surface_type_receptor.dtype)
-            full_surface_type = torch.cat([surface_type_receptor, binder_surface], dim=0)
-
             processed_data = {
                 'aatypes_1': feats['aatype_1'], 'rotmats_1': feats['rotmats_1'], 'trans_1': feats['trans_1'],
                 'chain_idx': feats['chain_idx'], 'residue_idx': feats['residue_idx'],
                 'res_mask': feats['res_mask'], 'fixed_mask': feats['fixed_mask'],
                 'length_all': feats['length_all'], 'length_binder': feats['length_binder'],
-                'length_receptor': length_receptor, 'hotspots': full_surface_type,
-                'esm2_embedding': esm_embedding, 'ss_type': torch.ones(feats['aatype_1'].shape[0], dtype=torch.int),
+                'length_receptor': length_receptor, 'hotspots': hotspot_mask,
+                'esm2_embedding': esm_embedding,
             }
 
-        processed_data = tree.map_structure(
+        processed_data = map_structure(
             lambda x: torch.as_tensor(x, dtype=torch.long) if isinstance(x, np.ndarray) and x.dtype in [np.int32, np.int64]
             else torch.as_tensor(x, dtype=torch.float32) if not isinstance(x, torch.Tensor) else x,
             processed_data
@@ -376,6 +282,16 @@ def extract_sequence_from_fasta(fasta_path):
 @hydra.main(version_base=None, config_path="config", config_name="inference.yaml")
 def main_loop(cfg: DictConfig) -> None:
     log.info(f'Starting batch inference with {cfg.inference.num_gpus} GPUs')
+
+    configured_seed = cfg.inference.get('seed', 'random')
+    if configured_seed == 'random' or configured_seed is None:
+        seed = random.SystemRandom().randrange(0, 2**32)
+    else:
+        seed = int(configured_seed)
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    log.info(f'Using seed: {seed}')
 
     sampler = InferenceRunner(cfg)
 

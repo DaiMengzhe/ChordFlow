@@ -3,16 +3,10 @@ from typing import Optional
 import numpy as np
 import torch
 from data.common import data_transforms, residue_constants
-import tree
 from data.common.protein import from_pdb_path, parse_pdb, get_torsion_angle
 from data.common.rigid_utils import Rigid
-from torch_geometric.data import HeteroData
-from torch_geometric.nn import knn
-from data.common.residue_constants import BBHeavyAtom, AA, non_standard_residue_substitutions
-import trimesh
-from Bio.PDB import PDBParser, Selection
-from data.chem.computeCharges import computeChargeHelper, computeSatisfied_CO_HN
-from data.chem.computeHydro import computeHydrophobicity
+from data.common.residue_constants import BBHeavyAtom
+from utils.tree_utils import map_structure
 
 
 
@@ -122,7 +116,7 @@ class ProteinFeatureTransform:
         # Strip missing residues on both ends
         modeled_idx = np.where(chain_feats['aatype'] != 20)[0]
         min_idx, max_idx = np.min(modeled_idx), np.max(modeled_idx)
-        chain_feats = tree.map_structure(
+        chain_feats = map_structure(
             lambda x: x[min_idx: (max_idx + 1)], chain_feats)
         return chain_feats
 
@@ -133,7 +127,7 @@ class ProteinFeatureTransform:
             # Randomly truncate
             start = np.random.randint(0, L - max_len + 1)
             end = start + max_len
-            chain_feats = tree.map_structure(
+            chain_feats = map_structure(
                 lambda x: x[start: end], chain_feats)
         return chain_feats
 
@@ -207,55 +201,6 @@ def calculate_lengths(tensor):
     return lengths
 
 
-def load_point_cloud_by_file_extension(file_name, with_normal=True):
-    mesh = trimesh.load(file_name, force='mesh')
-    point_set = torch.tensor(mesh.vertices).float()
-    if with_normal:
-        vertices_normal = torch.tensor(mesh.vertex_normals).float()
-        return point_set, vertices_normal
-    return point_set
-
-
-def computer_property(path, pts):
-    Tensor, tensor = torch.LongTensor, torch.FloatTensor
-    parser = PDBParser()
-    structure = parser.get_structure(None, path)
-    residues, atom_xyz, atom_types, res_types = [], [], [], []
-    for i, res in enumerate(structure.get_residues()):
-        resname = res.get_resname()
-        if not AA.is_aa(resname) or not (res.has_id('CA') and res.has_id('C') and res.has_id('N')): continue
-
-        resname = non_standard_residue_substitutions.get(resname, resname)
-        for atom in res:
-            atom_name = atom.get_name()
-            if atom_name != '':
-                atom_xyz.append(atom.get_coord())
-                atom_types.append(atom)
-                residues.append(res)
-                res_types.append(resname)
-    atom_xyz, res_types, atom_types = tensor(np.stack(atom_xyz)), np.array(res_types), np.array(atom_types)
-
-    # compute hydrophobicity
-    knn_res_idx = torch.cdist(pts, atom_xyz).topk(1, dim=1, largest=False)[1].squeeze().cpu()   # accelerate on GPU
-    knn_res_types = res_types[knn_res_idx].tolist()
-    hp: Tensor = computeHydrophobicity(knn_res_types)
-
-    # compute charge
-    hbond = torch.zeros(len(pts))
-    atoms = Selection.unfold_entities(structure, "A")   # unfold into atom level (A)
-    satisfied_CO, satisfied_HN = computeSatisfied_CO_HN(atoms)
-    knn_atom_idx = torch.cdist(pts, atom_xyz).topk(1, dim=1, largest=False)[1].squeeze()
-    for ix in range(len(pts)):
-        res = residues[knn_res_idx[ix]]
-        res_id = res.get_id()
-        atom = atom_types[knn_atom_idx[ix]]
-        res_name = knn_res_types[ix]
-        if not (atom.element == 'H' and res_id in satisfied_HN) and not (atom.element == 'O' and res_id in satisfied_CO):
-            hbond[ix] = computeChargeHelper(atom.get_name(), res, res_name, pts[ix])  # Ignore atom if it is BB
-    return hp, hbond
-
-
-
 def get_structure(pdb_path):
     dir_path = os.path.dirname(pdb_path)
     basename = os.path.basename(pdb_path).split('_')[0]
@@ -291,55 +236,6 @@ def get_structure(pdb_path):
         else:
             raise ValueError(f'Unknown type of {rec[k]}')
     return data
-
-
-
-def get_surface(pdb_path):
-    from pymol import cmd
-
-    base_dir = os.path.dirname(pdb_path)
-    # rec_path = os.path.join(base_dir, 'receptor.pdb')
-
-    rec = parse_pdb(pdb_path)[0]
-
-    ca_pos = rec['pos_heavyatom'][:, BBHeavyAtom.CA]
-
-
-    basename = os.path.basename(pdb_path).split('_')[0]
-    surf_path = os.path.join(base_dir, f'surface_{basename}.obj')
-
-    if not os.path.exists(surf_path) or os.path.getsize(surf_path) == 0:
-        cmd.reinitialize()
-        cmd.load(pdb_path)
-        cmd.show_as('surface')
-        cmd.set_view((1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 300, 1))  # 调整顶点的坐标
-        cmd.save(surf_path)
-    pts, norms = load_point_cloud_by_file_extension(surf_path)
-    center = torch.sum(rec['pos_heavyatom'][rec['mask_heavyatom'][:, 0], 0], dim=0) / (torch.sum(rec['mask_heavyatom'][:, 0]) + 1e-8)
-    pts -= center[None, :]
-
-    ca_pos_recenter = ca_pos - center[None, :]
-
-
-    hp, hbond = computer_property(pdb_path, pts)
-
-    hbond = hbond.sign().long() + 1  # ACCEPTOR_TOKEN_ID: 0, NEURAL_TOKEN_ID: 1, DONOR_TOKEN_ID: 2
-
-    surf_graph = HeteroData(receptor={'pos': ca_pos_recenter}, surface={'pos': pts, 'norm': norms, 'hp': hp, 'hbond': hbond, 'center': pts.mean(0).unsqueeze(0)})
-    surf_graph['receptor', 'inter', 'surface'].edge_index = knn(pts, ca_pos_recenter, k=5,
-                                                          num_workers=4)  # find the nearest surface point for each Ca
-
-
-    """
-    p_s_g = HeteroData(protein={'pos': Ca_coord}, surface={'pos': pts, 'norm': norms, 'hp': hp, 'hbond': hbond, 'center': pts.mean(0).unsqueeze(0)})
-            if self.point2point:
-                p_s_g['protein', 'inter', 'surface'].edge_index = knn(Ca_coord, pts, k=1, num_workers=4)[[1, 0], :]   # find the nearest Ca for each surface point
-            else:
-                p_s_g['protein', 'inter', 'surface'].edge_index = knn(pts, Ca_coord, k=1, num_workers=4)  # find the nearest surface point for each Ca
-            prot_surfs.append(p_s_g)
-    """
-
-    return surf_graph
 
 
 
@@ -580,83 +476,3 @@ def inference_prepare(pdb_path, unit='angstrom', truncate_length=None, strip_mis
     output_chain_feats['alt_torsion_angles_sin_cos'] = final_chain_feats['alt_torsion_angles_sin_cos']
 
     return output_chain_feats
-
-
-def hotspots_prepare(pocket_path):
-    surface_data = get_surface(pocket_path)
-    return surface_data
-
-
-
-
-
-
-
-from data.build_graph1 import create_sidechain_graph_from_atom37
-
-
-def get_sidechain(receptor_path, unit='angstrom', truncate_length=None, strip_missing_residues=True, recenter_and_scale=True):
-    protein = from_pdb_path(receptor_path)  # receptor + binder path?  we need to recovery the binder
-
-    # Extract features
-    chain_feats = {}
-    # chain_feats['num_chains'] = protein.num_chains
-    chain_feats['aatype'] = protein.aatype
-    chain_feats['atom_positions'] = protein.atom_positions
-    chain_feats['atom_mask'] = protein.atom_mask
-    chain_feats['residue_index'] = protein.residue_index
-
-    # atom_pos = torch.tensor(protein.atom_positions)
-    # Transform features
-    transform = ProteinFeatureTransform(unit=unit,
-                                        truncate_length=truncate_length,
-                                        strip_missing_residues=strip_missing_residues,
-                                        recenter_and_scale=recenter_and_scale)
-    final_chain_feats = transform(chain_feats)
-    # only receptor, no binder
-    atom37 = torch.clone(final_chain_feats['atom_positions'])
-    atom_mask = torch.clone(final_chain_feats['atom_mask'])
-    aatypes = torch.clone(final_chain_feats['aatype'])
-    torsion_angles_sin_cos = torch.clone(final_chain_feats['torsion_angles_sin_cos'])
-
-    surf_graph = create_sidechain_graph_from_atom37(
-        atom37_tensor=atom37,
-        aatype_tensor=aatypes,
-        torsion_angle=torsion_angles_sin_cos,
-        atom_exists_mask=atom_mask,
-        k_neighbors=8,
-        with_bb=True,
-    )
-
-    return surf_graph
-
-
-
-"""
-HeteroData(
-  residue={
-    x=[310, 42],
-    pos=[310, 3],
-  },
-  atom={
-    x=[2454, 41],
-    pos=[2454, 3],
-  },
-  (atom, knn_interacts_with, atom)={ edge_index=[2, 23210] },
-  (residue, knn_interacts_with, residue)={ edge_index=[2, 2816] },
-  (atom, belongs_to, residue)={ edge_index=[2, 2454] },
-  (residue, rev_belongs_to, atom)={ edge_index=[2, 2454] }
-)
-"""
-
-
-
-
-    # surf_graph = HeteroData(receptor={'pos': ca_pos_recenter}, surface={'pos': pts, 'norm': norms, 'hp': hp, 'hbond': hbond, 'center': pts.mean(0).unsqueeze(0)})
-    # surf_graph['receptor', 'inter', 'surface'].edge_index = knn(pts, ca_pos_recenter, k=5,
-    #                                                       num_workers=4)  # find the nearest surface point for each Ca
-
-
-
-
-    # return
