@@ -1,5 +1,5 @@
-# Install torch, torch-geometric, and torch-scatter separately using builds
-# compatible with the CUDA version on the target machine.
+# Install PyTorch separately for your CPU or CUDA environment.
+torch-geometric>=2.5
 biopython
 easydict
 einops

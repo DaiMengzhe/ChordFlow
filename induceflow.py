@@ -4,6 +4,7 @@ import math
 import os
 import random
 import shutil
+import shlex
 import subprocess
 import sys
 import time
@@ -211,6 +212,7 @@ class InduceFlow:
                 f"ipSAE_BtoA={cycle_best.metrics.ipsae_binder_to_target:.4f}, "
                 f"ipSAE_robust_min={cycle_best.metrics.ipsae_robust:.4f}, "
                 f"pDockQ2={cycle_best.metrics.pdockq2:.4f}, "
+                f"pTM={cycle_best.metrics.ptm:.4f}, ipTM={cycle_best.metrics.iptm:.4f}, "
                 f"LIS={cycle_best.metrics.lis:.4f}, ipTM_d0chn={cycle_best.metrics.iptm_d0chn:.4f}, "
                 f"A-pLDDT={cycle_best.metrics.target_plddt:.4f})"
             )
@@ -292,6 +294,7 @@ class InduceFlow:
             )
 
     def run_boltz_predict(self, input_dir: Path, output_dir: Path):
+        extra_args = shlex.split(self.args.boltz_extra_args or "")
         cmd = [
             self.args.boltz_exec,
             "predict",
@@ -301,42 +304,39 @@ class InduceFlow:
             "--output_format",
             "pdb",
             "--override",
+            "--write_full_pae",
         ]
-        if self.args.boltz_extra_args:
-            cmd.extend(self.args.boltz_extra_args.split())
+        if not any(arg == "--seed" or arg.startswith("--seed=") for arg in extra_args):
+            cmd.extend(["--seed", str(self._make_seed())])
+        cmd.extend(extra_args)
         self._run_command(cmd, "boltz_predict", cwd=self.args.cwd)
 
     def collect_boltz_candidates(self, prediction_root: Path, seqs, initial_id: str, cycle: int):
         candidates = []
         prediction_dirs = self._find_prediction_dirs(prediction_root)
-        for order, pred_dir in enumerate(prediction_dirs):
+        for pred_dir in prediction_dirs:
             seq_idx = self._extract_seq_index(pred_dir)
             if seq_idx is None or seq_idx >= len(seqs):
-                seq_idx = order if order < len(seqs) else None
-            if seq_idx is None:
-                continue
+                raise ValueError(f"Cannot map prediction directory to an input sequence: {pred_dir}")
 
-            pdb_path = self._find_first_file(pred_dir, suffix=".pdb")
-            if not pdb_path:
-                pdb_path = self._find_first_file(pred_dir, suffix=".cif")
-            json_path = self._find_confidence_json(pred_dir)
-            if not pdb_path or not json_path:
-                continue
-
-            pae_path = self._find_pae_npz(pred_dir)
-            metrics = self.parse_prediction_metrics(json_path, pdb_path, pae_path)
-            binder_seq = seqs[seq_idx]
-            candidate_id = f"{initial_id}_c{cycle:02d}_s{seq_idx:03d}"
-            candidates.append(
-                Candidate(
-                    candidate_id=candidate_id,
-                    target_seq=self.args.target_seq,
-                    binder_seq=binder_seq,
-                    pdb_path=str(pdb_path),
-                    metrics=metrics,
-                    cycle=cycle,
+            for json_path in sorted(pred_dir.glob("confidence_*.json")):
+                stem = json_path.stem.removeprefix("confidence_")
+                pdb_path = next((pred_dir / f"{stem}{suffix}" for suffix in (".pdb", ".cif")
+                                 if (pred_dir / f"{stem}{suffix}").exists()), None)
+                if pdb_path is None:
+                    raise FileNotFoundError(f"Missing structure paired with {json_path.name}")
+                pae_path = pred_dir / f"pae_{stem}.npz"
+                metrics = self.parse_prediction_metrics(json_path, pdb_path, pae_path)
+                candidates.append(
+                    Candidate(
+                        candidate_id=f"{initial_id}_c{cycle:02d}_{stem}",
+                        target_seq=self.args.target_seq,
+                        binder_seq=seqs[seq_idx],
+                        pdb_path=str(pdb_path),
+                        metrics=metrics,
+                        cycle=cycle,
+                    )
                 )
-            )
         return candidates
 
     def parse_prediction_metrics(self, json_path: Path, pdb_path: Path, pae_path: Optional[Path] = None):
@@ -363,6 +363,8 @@ class InduceFlow:
         )
 
         score_values = {
+            "ptm": ptm,
+            "iptm": iptm,
             "ipsae": ipsae_metrics["ipsae"],
             "target_plddt": target_plddt,
         }
@@ -547,25 +549,38 @@ class InduceFlow:
         }
 
     def _quality_score(self, values: dict[str, float]):
-        return self._clip_unit(values.get("ipsae", 0.0))
+        mode = getattr(self.args, "ranking", "ipsae")
+        if mode == "composite":
+            return 0.8 * self._clip_unit(values["iptm"]) + 0.2 * self._clip_unit(values["ptm"])
+        if mode == "ipsae":
+            return self._clip_unit(values.get("ipsae", 0.0))
+        raise ValueError(f"Unknown ranking mode: {mode}")
 
     def _quality_gate_status(self, values: dict[str, float]):
         gates = [
             ("ipSAE_min", "ipsae", self.args.min_ipsae),
             ("target_pLDDT", "target_plddt", self.args.min_target_plddt),
         ]
+        if getattr(self.args, "ranking", "ipsae") == "composite":
+            gates = [("pTM", "ptm", self.args.min_ptm),
+                     ("ipTM", "iptm", self.args.min_iptm)]
         failures = []
         for label, key, threshold in gates:
             if threshold is None or threshold <= 0:
                 continue
             value = float(values.get(key, 0.0))
-            if value < threshold:
+            if not math.isfinite(value):
+                failures.append(f"{label} is not finite")
+            elif value < threshold or (getattr(self.args, "ranking", "ipsae") == "composite" and value == threshold):
                 failures.append(f"{label} {value:.3f} < {threshold:.3f}")
         return not failures, failures
 
     @staticmethod
     def _clip_unit(value):
-        return min(max(float(value), 0.0), 1.0)
+        value = float(value)
+        if not math.isfinite(value):
+            raise ValueError("Non-finite confidence score")
+        return min(max(value, 0.0), 1.0)
 
     def _empty_ipsae_metrics(self):
         return {
@@ -737,12 +752,14 @@ class InduceFlow:
         if pae_matrix is None and pae is not None:
             pae_matrix = np.asarray(pae, dtype=float)
 
-        if pae_matrix is None or pae_matrix.ndim != 2:
+        if (pae_matrix is None or pae_matrix.ndim != 2
+                or pae_matrix.shape[0] != pae_matrix.shape[1]
+                or not np.isfinite(pae_matrix).all() or (pae_matrix < 0).any()):
             return None
         if token_mask.size == pae_matrix.shape[0] and int(token_mask.sum()) == num_residues:
             return pae_matrix[np.ix_(token_mask, token_mask)]
-        if pae_matrix.shape[0] >= num_residues and pae_matrix.shape[1] >= num_residues:
-            return pae_matrix[:num_residues, :num_residues]
+        if pae_matrix.shape == (num_residues, num_residues):
+            return pae_matrix
         return None
 
     def _load_ipsae_plddt(self, pae_path: Optional[Path], token_mask: np.ndarray, num_residues: int, fallback_plddt):

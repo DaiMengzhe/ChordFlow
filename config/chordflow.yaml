@@ -14,6 +14,8 @@ dataset:
     max_num_res_squared: 90_000
 
 flowmatcher:
+  separate_t: True
+  temp: 1.0
   min_t: 1e-2
   is_self_condition: True
   sample_write_dir: outputs/sample/${now:%Y-%m-%d}_${now:%H-%M-%S}

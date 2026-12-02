@@ -325,7 +325,8 @@ class InferenceRunner:
             eval_dataset, batch_size=num_designs, shuffle=False, drop_last=False, num_workers=2, collate_fn=PaddingCollate(),
         )
 
-        trainer = Trainer(accelerator="auto", strategy="auto", devices="auto", inference_mode=False)
+        trainer = Trainer(accelerator="gpu" if self.inference_cfg.use_gpu and torch.cuda.is_available() else "cpu",
+            strategy="auto", devices=(self.devices or 1) if self.inference_cfg.use_gpu and torch.cuda.is_available() else 1, inference_mode=False)
         trainer.predict(self.chordflow_module, dataloaders=dataloader)
 
 @hydra.main(version_base=None, config_path="config", config_name="inference.yaml")

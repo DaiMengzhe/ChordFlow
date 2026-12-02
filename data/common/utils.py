@@ -19,7 +19,7 @@ import string
 import pickle
 import os
 import torch
-from torch_scatter import scatter_add, scatter
+from torch_geometric.utils import scatter
 from Bio.PDB.Chain import Chain
 from data.common.protein import Protein
 import dataclasses
@@ -329,7 +329,7 @@ def align_structures(
     reference_positions = center_zero(reference_positions, batch_indices)
 
     # Compute covariance matrix for optimal rotation (Q.T @ P) -> [B x 3 x 3].
-    cov = scatter_add(
+    cov = scatter(
         batch_positions[:, None, :] * reference_positions[:, :, None], batch_indices, dim=0
     )
 

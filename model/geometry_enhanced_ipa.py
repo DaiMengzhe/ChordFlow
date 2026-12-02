@@ -203,8 +203,9 @@ class GeometryEnhancedInvariantPointAttention(nn.Module):
             self.no_direction_points,
             3,
         )
-        q_direction = torch.einsum("...ij,...hvi->...hvj", rot_mats, q_direction_local)
-        k_direction = torch.einsum("...ij,...hvi->...hvj", rot_mats, k_direction_local)
+        # Rotate learned local directions into the global frame, as Rigid.apply does.
+        q_direction = torch.einsum("...ij,...hvj->...hvi", rot_mats, q_direction_local)
+        k_direction = torch.einsum("...ij,...hvj->...hvi", rot_mats, k_direction_local)
 
         pt_displacement = q_pts.unsqueeze(-4) - k_pts.unsqueeze(-5)
         pt_dist_sq = torch.sum(pt_displacement**2, dim=-1)

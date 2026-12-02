@@ -1,194 +1,128 @@
 # ChordFlow
 
-ChordFlow is a research codebase for protein binder design and sequence recovery. It combines a flow-matching structure/sequence model with ESM-2 receptor embeddings and PyTorch Lightning.
+ChordFlow jointly generates protein backbones and amino-acid sequences by flow matching. The backbone is represented as residue-level rigid frames; the sequence evolves from masked tokens to amino-acid identities. This repository contains the model, training code, receptor-conditioned binder design, structure-conditioned sequence design, and the InduceFlow workflow for peptide targets.
 
-The repository currently supports:
+The computational methods and figures follow *MYC-MAIN DOCUMENT-1201-YSY*. The manuscript also reports unconditional monomer generation. The entry points distributed here cover binder and sequence design; the monomer benchmark model and evaluation pipeline are not included.
 
-- binder design from a target PDB;
-- inverse design of chain B in an existing A/B complex;
-- batch inference over multiple PDB files;
-- model training from a prepared CSV manifest;
-- an optional ChordFlow–Boltz closed-loop workflow through `induceflow.py`.
+## Model
 
-This is research software rather than a packaged Python library. Run the entry-point scripts from the repository root.
+Eight refinement blocks update the backbone using geometry-enhanced invariant point attention (**GE-IPA**), Transformer layers, and local frame updates. A **geometry-conditioned sequence decoder (GSD)** predicts amino-acid identities from the shared residue features and the updated backbone.
 
-## Architecture
+GSD builds a graph with up to 30 nearest Cα entries per residue, including the residue itself. Its edges encode 25 ordered distances between N, Cα, C, O and virtual Cβ atoms, relative sequence positions, and receptor–binder boundaries. Ten graph-processing layers update these representations before sequence prediction. The output vocabulary contains 20 amino acids and a mask token; the mask token is excluded from the final sequence.
 
-![ChordFlow architecture](docs/images/architecture.png)
+![ChordFlow architecture and computational benchmarks from manuscript Figure 1](docs/images/chordflow-manuscript.png)
 
-## Repository layout
+Figure 1 shows the architecture, design tasks, component ablations, monomer benchmarks, and binder screening results. These are manuscript results, not results produced by the installation checks below. The monomer benchmark and component ablations use different evaluation sets. Binder co-design evaluates one sequence per backbone; the redesign conditions evaluate four. See the [figure provenance](docs/figure-provenance.md) for the source files.
 
-```text
-ChordFlow/
-├── chordflow_inference.py        # Repeated sampling for one PDB
-├── chordflow_inference_batch.py  # Batch binder/inverse design
-├── chordflow_train.py            # Training entry point
-├── induceflow.py                 # Optional ChordFlow + Boltz loop
-├── config/                       # Hydra configuration
-├── data/                         # Dataset and structure feature code
-├── docs/images/                  # Architecture and benchmark figures
-├── model/                        # ChordFlow model and Lightning module
-├── utils/                        # Tensor/geometry utilities
-├── ckpt/                         # Local checkpoints (not tracked by Git)
-└── database/                     # Local training manifests (not tracked by Git)
-```
+The decoder is implemented in [`model/gsd.py`](model/gsd.py), with graph layers in [`model/gsd_graph.py`](model/gsd_graph.py). The decoder is registered as `ChordFlowModel.gsd`. GE-IPA rotates local directions into the global frame using `Rv`.
 
-## Requirements
+## Installation
 
-- Python 3.10
-- PyTorch 2.0.1 with CUDA 11.7, following the published MultiFlow environment
-- PyTorch Geometric and `torch-scatter` matching that PyTorch/CUDA build
-- enough GPU memory for ESM-2 `esm2_t36_3B_UR50D`
-
-The recommended environment follows
-[`jasonkyuyim/multiflow`](https://github.com/jasonkyuyim/multiflow):
-Python 3.10.12, PyTorch 2.0.1, CUDA 11.7, Hydra 1.3.2, and Lightning
-2.1.3. Create it with Mamba (or replace `mamba` with `conda`):
+Run commands from the repository root. The existing CUDA environment uses Python 3.10, PyTorch 2.0.1, and CUDA 11.7:
 
 ```bash
-mamba env create -f environment.yml
-mamba activate chordflow
-
-# MultiFlow installs torch-scatter separately so its wheel exactly matches
-# PyTorch 2.0.1 and CUDA 11.7.
-python -m pip install torch-scatter \
-  -f https://data.pyg.org/whl/torch-2.0.1+cu117.html
+conda env create -f environment.yml
+conda activate chordflow
 ```
 
-`environment.yml` adds the ChordFlow-specific dependencies on top of that base,
-including ESM, PyTorch Geometric, OpenMM/PDBFixer, and RDKit. A pip-only
-`requirements.txt` remains available for users who already have a compatible
-PyTorch/CUDA environment.
-
-Optional components:
-
-- `boltz` for `induceflow.py`;
-- `PeptideBuilder` for higher-quality target peptide initialization;
-- ProteinMPNN, OpenFold, and micromamba for the disabled-by-default external training validation pipeline.
-
-## Model checkpoint
-
-The provided checkpoints contain only the EMA model weights; optimizer state, callbacks, training progress, hyperparameters, and duplicate non-EMA weights have been removed. Each compact checkpoint is about 138 MiB and still exceeds GitHub's normal 100 MB file limit.
-
-Use these paths:
-
-```text
-ckpt/ChordFlow.ckpt    # regular binder and inverse-design inference
-ckpt/InduceFlow.ckpt  # InduceFlow workflow
-```
-
-Download the weights from the GitHub Release:
-
-- [ChordFlow.ckpt](https://github.com/DaiMengzhe/ChordFlow/releases/download/v1.0.0/ChordFlow.ckpt)
-- [InduceFlow.ckpt](https://github.com/DaiMengzhe/ChordFlow/releases/download/v1.0.0/InduceFlow.ckpt)
-
-Alternatively, override the path on the command line:
+For an existing environment, install PyTorch for your hardware, then install the remaining packages:
 
 ```bash
-python chordflow_inference_batch.py \
-  inference.ckpt_path=/absolute/path/to/chordflow.ckpt \
-  pdb_path=/path/to/input.pdb
+python -m pip install -r requirements.txt
 ```
 
-Legacy Lightning checkpoints can be converted with `scripts/slim_checkpoint.py`.
+Graph reductions use PyTorch Geometric's scatter interface; a separate `torch-scatter` build is optional. OpenMM and PDBFixer can be installed through conda-forge. They are used by optional structure-repair utilities. Boltz-2 is required for InduceFlow, and PeptideBuilder is used for peptide initialization:
 
-## Input conventions
+```bash
+python -m pip install boltz PeptideBuilder
+```
 
-Most workflows assume:
+ESM-2 `esm2_t36_3B_UR50D` supplies receptor embeddings. Its weights are downloaded on first use unless an embedding is supplied with `esm_path`. A CUDA GPU is recommended for production inference. Set `inference.use_gpu=false` for CPU execution; this does not reduce the memory required by ESM-2.
 
-- chain A is the fixed target/receptor;
-- chain B is the binder/design chain.
+## Weights
 
-`binder_design` accepts a target PDB and generates chain B. `inverse_design` expects an A/B complex and redesigns chain B.
+Install the trained tensors in the current GSD format:
 
-Hydra overrides use `key=value` syntax. Quote list values and glob patterns in the shell.
+```bash
+python scripts/download_weights.py
+```
 
-## Batch inference
+This downloads the two [v1.0.0 source checkpoints](https://github.com/DaiMengzhe/ChordFlow/releases/tag/v1.0.0), verifies their SHA-256 checksums, and writes `ckpt/ChordFlow.ckpt` and `ckpt/InduceFlow.ckpt` with the current `gsd` parameter names. The model loader accepts these names strictly; the original release files cannot be loaded directly.
 
-Batch inference is the recommended entry point.
+For source checkpoints already on disk:
 
-### Binder design
+```bash
+python scripts/download_weights.py --source-dir /path/to/source/checkpoints
+```
+
+`ChordFlow.ckpt` is used for binder co-design and sequence design. `InduceFlow.ckpt` contains the peptide-adapted model called ChordFlow-PEP in the manuscript. Each file is about 138 MiB and contains inference weights, not optimizer state. The installation changes parameter names only; it does not retrain the model. The corrected GE-IPA computation changes model behavior, so its design performance still requires evaluation.
+
+Set `inference.ckpt_path` to use a different installed checkpoint location, or `tools.ckpt_path` for InduceFlow.
+
+## Binder design
+
+Provide a PDB with the receptor in chain A. ChordFlow keeps the receptor fixed and generates chain B:
 
 ```bash
 python chordflow_inference_batch.py \
   task=binder_design \
-  "pdb_path=data/targets/*.pdb" \
+  pdb_path=data/target.pdb \
   save_dir=outputs/binder_design \
-  binder_len=120 \
-  inference.num_designs=8
+  binder_len=100 \
+  inference.num_designs=8 \
+  inference.seed=42
 ```
 
-`hotspots` is optional and uses one-based positions in the receptor sequence. If
-it is omitted, ChordFlow automatically samples from geometrically exposed
-receptor residues; no surface mesh or surface file is needed.
+Hotspots use one-based positions in the receptor sequence. Add `"hotspots=[20,55,91]"` to specify a site. If omitted, the code samples an exposed receptor residue from its geometry. A surface mesh is not required.
 
-To target a known site explicitly, add an override such as
-`"hotspots=[20,55,91]"`.
+Use a quoted glob such as `"pdb_path=data/targets/*.pdb"` to process several targets. The batch entry point is preferred for routine sampling. `chordflow_inference.py` is the older entry point and performs 100 sampling rounds.
 
-### Inverse design
+## Structure-conditioned sequence design
+
+Provide an A/B complex. This mode retains the supplied backbone and receptor sequence while sampling binder sequences:
 
 ```bash
 python chordflow_inference_batch.py \
   task=inverse_design \
-  "pdb_path=data/complexes/*.pdb" \
-  save_dir=outputs/inverse_design \
-  inference.num_designs=24
+  pdb_path=data/complex.pdb \
+  save_dir=outputs/sequence_design \
+  inference.num_designs=4 \
+  inference.seed=42
 ```
 
-Recovered sequences are written as FASTA files, with a combined `all_designed_results.json` summary.
-For inverse design, receptor hotspots are inferred directly from chain A--chain
-B distances unless an explicit `hotspots` list is supplied.
-
-## Single-PDB repeated sampling
-
-`chordflow_inference.py` loads one input and performs 100 generation rounds:
-
-```bash
-python chordflow_inference.py \
-  task=binder_design \
-  pdb_path=data/target.pdb \
-  save_dir=outputs/single_target \
-  binder_len=120 \
-  inference.num_designs=8
-```
-
-Use the batch script for routine jobs when you want clearer per-input output handling.
+Sequences are written as FASTA files and collected in `all_designed_results.json`. Receptor hotspots are inferred from the A–B interface unless supplied explicitly.
 
 ## InduceFlow
 
-`induceflow.py` builds a target peptide, generates initial binders with ChordFlow, recovers binder sequences, evaluates them with Boltz, and iterates over the best candidates.
+InduceFlow alternates fixed-backbone binder sequence design with Boltz-2 complex prediction. The target sequence stays fixed. Boltz-2 can change both peptide and binder conformations, and the selected complex becomes the template for the next round.
+
+The c-Myc preset uses the manuscript's nine-residue target `SVRVLRQIS`, binder lengths of 70–125 residues, 16 sequences per cycle, and at most five cycles:
 
 ```bash
-python induceflow.py \
-  target.sequence=ACDEFGHIKLMNPQRSTVWY \
-  paths.output_dir=outputs/induceflow_demo \
+python induceflow.py --config-name induceflow_cmyc \
+  paths.output_dir=outputs/cmyc \
   generation.initial_samples=4 \
   generation.max_initial_candidates=4 \
-  generation.seqs_per_cycle=16 \
-  generation.max_cycles=5
+  generation.seed=42
 ```
 
-The `boltz` executable must be available in `PATH`, or configured through `tools.boltz_exec`.
-`target.ss_tendency` remains an optional advanced override for constructing the
-initial target peptide; when omitted, InduceFlow uses its internal coil fallback.
+Candidates are ranked by `0.8 × ipTM + 0.2 × pTM`. The preset stops when both pTM and ipTM exceed 0.80; target-peptide pLDDT is recorded separately. A score decrease within `optimization.rollback_tolerance` can be explored; larger decreases return to the best structure encountered. The tolerance remains configurable because this numerical setting is not specified in the supplied main manuscript. The example uses four initial candidates as a small run, not the manuscript's complete screening campaign.
 
-## Binder success rate and diversity
+The original `induceflow` configuration remains available for the earlier ipSAE-based search. Its defaults differ from the c-Myc preset. `InduceFlow.ckpt` remains the checkpoint filename for both configurations. Boltz inputs use empty MSAs and no templates.
 
-### Binder success rate
+![InduceFlow peptide-target workflow and computational predictions from manuscript Figure 2](docs/images/induceflow-manuscript.jpeg)
 
-Success rates for ChordFlow and RFdiffusion3 variants across the listed target proteins.
-
-![Binder success rate](docs/images/binder-success-rate.png)
-
-### Binder diversity
-
-Number of passing structural clusters out of 400 designs for each target protein.
-
-![Binder diversity](docs/images/binder-diversity.png)
+Figure 2 includes epitope selection, the proposed binding mechanism, iterative design, and predicted complexes. The starting-sequence text in panel C is illustrative; the c-Myc preset uses `SVRVLRQIS` from the manuscript methods. These predictions do not establish experimental binding activity.
 
 ## Training
 
-The repository does not include the private training features referenced by the local manifest. Supply your own CSV:
+Prepare a CSV manifest with these columns:
+
+```text
+combined_path,embedding_path,seq_len
+```
+
+`combined_path` points to a prepared feature pickle, and `embedding_path` to the corresponding receptor ESM embedding. Hotspots are derived from receptor–binder Cα distances. The training data and the complete benchmark evaluation records are not distributed here.
 
 ```bash
 python chordflow_train.py \
@@ -197,44 +131,30 @@ python chordflow_train.py \
   Training.trainer.max_epochs=100
 ```
 
-Required manifest columns:
+The active objective combines translation, rotation-vector, and amino-acid losses. Configuration fields for auxiliary backbone and pair losses are retained from development, but those terms are not active in the current training step. External ProteinMPNN/OpenFold validation is disabled by default; configure its tools before setting `Training.external_validation.enabled=true`.
 
-```text
-combined_path,embedding_path,seq_len
-```
-
-`combined_path` points to the prepared complex feature pickle, and
-`embedding_path` points to its receptor ESM embedding. ChordFlow derives the
-training hotspot mask directly from receptor--binder C-alpha distances. DSSP
-secondary-structure reports and surface files are neither read nor required.
-
-External ProteinMPNN/OpenFold validation is disabled by default. To use it, configure `PROTEINMPNN_DIR`, `MICROMAMBA_EXE`, `OPENFOLD3_EXE`, and the expected environments, then set:
+## Checks
 
 ```bash
-Training.external_validation.enabled=true
-```
-
-## Generated files
-
-The following are intentionally ignored by Git:
-
-- model checkpoints and tensor caches;
-- local dataset manifests;
-- Hydra, Lightning, and Weights & Biases logs;
-- inference outputs and trajectories;
-- Python/editor caches and local environments.
-
-## Validation
-
-Run the lightweight repository checks with:
-
-```bash
-python -m compileall -q .
+python -m pytest -q
 python scripts/check_local_imports.py
+python scripts/smoke_model.py --checkpoints ckpt/ChordFlow.ckpt ckpt/InduceFlow.ckpt
 ```
 
-Full inference and training validation require the GPU environment, checkpoint, and input data described above.
+The smoke test loads the released weights strictly, runs the full ChordFlow network, evaluates a training loss and gradients, and samples backbone coordinates and sequences. Its small synthetic inputs, including zero ESM features, test execution and tensor consistency. They are not a substitute for a real target run or a benchmark. See [validation results](docs/validation.md) for the environment, measured results, and remaining checks.
 
-## License and citation
+GE-IPA uses the corrected direction rotation throughout. Both the attention block and the complete network pass the tested rigid-transformation checks. The manuscript benchmarks predate this correction and have not been rerun. See the [validation report](docs/validation.md) for numerical errors and test scope.
 
-No license or citation metadata is included yet. Add the intended license and paper/preprint citation before announcing a public release.
+## Source map
+
+| Path | Purpose |
+| --- | --- |
+| `model/chordflow_model.py` | Backbone refinement and GSD integration |
+| `model/geometry_enhanced_ipa.py` | GE-IPA |
+| `model/gsd.py`, `model/gsd_graph.py` | Geometry-conditioned sequence decoding |
+| `data/flow_matcher.py` | Continuous and categorical flow sampling |
+| `chordflow_inference_batch.py` | Binder and sequence-design entry point |
+| `induceflow.py` | Peptide design, prediction, and selection loop |
+| `config/induceflow_cmyc.yaml` | c-Myc computational preset |
+
+Publication details and a repository license have not yet been supplied. This README does not assign either.

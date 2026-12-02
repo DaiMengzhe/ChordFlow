@@ -32,6 +32,9 @@ generation:
   seed: random
 
 scoring:
+  ranking: ipsae
+  min_ptm: 0.80
+  min_iptm: 0.80
   ipsae_pae_cutoff: 10.0
   ipsae_robust_pae_cutoff: 15.0
   ipsae_dist_cutoff: 15.0

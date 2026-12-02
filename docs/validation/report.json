@@ -1,0 +1,169 @@
+{
+  "python": "3.12.14",
+  "torch": "2.15.0",
+  "platform": "macOS-27.0.1-arm64-arm-64bit",
+  "device": "cpu",
+  "synthetic_inputs": true,
+  "esm": "zero test features; ESM-2 not run",
+  "timesteps": 3,
+  "results": [
+    {
+      "checkpoint": "ChordFlow.ckpt",
+      "sha256": "40e8d316fff83f930811997a518e81d3c7086bf30b4cecd7bffc2e5211c14128",
+      "parameter_count": 36075037,
+      "strict_load": true,
+      "training_loss": 6.325333118438721,
+      "gradient_tensors": 1359,
+      "finite_gradients": true,
+      "full_model_equivariance": {
+        "pred_trans": {
+          "relative_l2_error": 4.421974324486655e-07,
+          "max_absolute_error": 6.198883056640625e-06
+        },
+        "pred_rotmats": {
+          "relative_l2_error": 4.787685838891775e-07,
+          "max_absolute_error": 1.0132789611816406e-06
+        },
+        "pred_logits": {
+          "relative_l2_error": 9.841609198701917e-07,
+          "max_absolute_error": 1.239776611328125e-05
+        }
+      },
+      "sampling": {
+        "binder_design": {
+          "atoms_shape": [
+            1,
+            16,
+            37,
+            3
+          ],
+          "sequence_tokens": [
+            5,
+            12,
+            7,
+            8,
+            1,
+            7,
+            1,
+            10,
+            0,
+            2,
+            1,
+            9,
+            10,
+            10,
+            0,
+            16
+          ],
+          "pdb": "outputs/gsd_current/smoke/ChordFlow_binder_design.pdb"
+        },
+        "inverse_design": {
+          "atoms_shape": [
+            1,
+            16,
+            37,
+            3
+          ],
+          "sequence_tokens": [
+            5,
+            12,
+            7,
+            8,
+            1,
+            6,
+            19,
+            11,
+            0,
+            19,
+            10,
+            15,
+            0,
+            19,
+            6,
+            1
+          ],
+          "pdb": "outputs/gsd_current/smoke/ChordFlow_inverse_design.pdb"
+        }
+      }
+    },
+    {
+      "checkpoint": "InduceFlow.ckpt",
+      "sha256": "28df99c63c3d315e9bb9933f4d3b7dc85c84cd54a795ca163fd2ab0193bf39a5",
+      "parameter_count": 36075037,
+      "strict_load": true,
+      "training_loss": 6.48612117767334,
+      "gradient_tensors": 1359,
+      "finite_gradients": true,
+      "full_model_equivariance": {
+        "pred_trans": {
+          "relative_l2_error": 5.510825076271431e-07,
+          "max_absolute_error": 6.198883056640625e-06
+        },
+        "pred_rotmats": {
+          "relative_l2_error": 1.804694989004929e-06,
+          "max_absolute_error": 5.155801773071289e-06
+        },
+        "pred_logits": {
+          "relative_l2_error": 7.517757580899342e-07,
+          "max_absolute_error": 8.612871170043945e-06
+        }
+      },
+      "sampling": {
+        "binder_design": {
+          "atoms_shape": [
+            1,
+            16,
+            37,
+            3
+          ],
+          "sequence_tokens": [
+            5,
+            12,
+            7,
+            8,
+            1,
+            9,
+            1,
+            10,
+            1,
+            2,
+            1,
+            9,
+            10,
+            10,
+            0,
+            16
+          ],
+          "pdb": "outputs/gsd_current/smoke/InduceFlow_binder_design.pdb"
+        },
+        "inverse_design": {
+          "atoms_shape": [
+            1,
+            16,
+            37,
+            3
+          ],
+          "sequence_tokens": [
+            5,
+            12,
+            7,
+            8,
+            1,
+            0,
+            19,
+            11,
+            2,
+            19,
+            10,
+            15,
+            0,
+            2,
+            14,
+            1
+          ],
+          "pdb": "outputs/gsd_current/smoke/InduceFlow_inverse_design.pdb"
+        }
+      }
+    }
+  ]
+}

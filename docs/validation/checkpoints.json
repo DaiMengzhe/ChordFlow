@@ -1,0 +1,18 @@
+[
+  {
+    "checkpoint": "ChordFlow.ckpt",
+    "source_sha256": "8db99599ccdb3ebd33f17f1d2417a1b25f55515909518f4e873317c31c68fa49",
+    "sha256": "40e8d316fff83f930811997a518e81d3c7086bf30b4cecd7bffc2e5211c14128",
+    "renamed_tensors": 307,
+    "tensor_values_unchanged": true,
+    "retrained": false
+  },
+  {
+    "checkpoint": "InduceFlow.ckpt",
+    "source_sha256": "95c6a43abc23875338df4ac557ef979ce6f5e45e81ac083a29628f389616b2d1",
+    "sha256": "28df99c63c3d315e9bb9933f4d3b7dc85c84cd54a795ca163fd2ab0193bf39a5",
+    "renamed_tensors": 307,
+    "tensor_values_unchanged": true,
+    "retrained": false
+  }
+]

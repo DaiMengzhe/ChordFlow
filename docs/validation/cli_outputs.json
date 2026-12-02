@@ -1,0 +1,59 @@
+[
+  {
+    "run": "cli_binder",
+    "timesteps": 100,
+    "synthetic_zero_esm": true,
+    "outputs": [
+      {
+        "name": "target_model_0",
+        "seq_idx": 0,
+        "input_pdb": "outputs/cli_fixture/target.pdb",
+        "pdb_path": "outputs/gsd_current/cli_binder/binder_design_0_807eeda0.pdb",
+        "chain_lengths": {
+          "A": 9,
+          "B": 70
+        }
+      }
+    ]
+  },
+  {
+    "run": "cli_peptide",
+    "timesteps": 100,
+    "synthetic_zero_esm": true,
+    "outputs": [
+      {
+        "name": "target_model_0",
+        "seq_idx": 0,
+        "input_pdb": "outputs/cli_fixture/target.pdb",
+        "pdb_path": "outputs/gsd_current/cli_peptide/binder_design_0_166ab300.pdb",
+        "chain_lengths": {
+          "A": 9,
+          "B": 70
+        }
+      }
+    ]
+  },
+  {
+    "run": "cli_inverse",
+    "timesteps": 100,
+    "synthetic_zero_esm": true,
+    "outputs": [
+      {
+        "name": "binder_design_0_807eeda0_model_0",
+        "seq_idx": 0,
+        "input_pdb": "outputs/gsd_current/cli_binder/binder_design_0_807eeda0.pdb",
+        "sequence": "LEAIRAAREEALAALPTTPTEEVVAAFRRRVEEILRESEAAGASEAELEEARRLAEEGVEEIRAAGAALE",
+        "fasta_path": "outputs/gsd_current/cli_inverse/binder_design_0_807eeda0_design_0.fasta",
+        "sequence_length": 70
+      },
+      {
+        "name": "binder_design_0_807eeda0_model_1",
+        "seq_idx": 1,
+        "input_pdb": "outputs/gsd_current/cli_binder/binder_design_0_807eeda0.pdb",
+        "sequence": "LEEIRRAAEEGIARLPTEPTERVLEEFRRRAEEILEEARRAGASEEELERAREEAERGLERIREAGRELE",
+        "fasta_path": "outputs/gsd_current/cli_inverse/binder_design_0_807eeda0_design_1.fasta",
+        "sequence_length": 70
+      }
+    ]
+  }
+]

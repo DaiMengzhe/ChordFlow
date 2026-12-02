@@ -57,40 +57,6 @@ ENV_OPENFOLD3 = "bffold3"
 RECEPTOR_CHAIN = "A"
 BINDER_CHAIN = "B"
 
-CKPT_KEY_RENAMES = (
-    ("binder_flow.", "chord_flow."),
-    ("binder_model.", "chordflow_model."),
-    ("chord_flow.binder_model.", "chord_flow.chordflow_model."),
-    ("binder_flow.binder_model.", "chord_flow.chordflow_model."),
-    ("linear_q_vec", "linear_q_direction"),
-    ("linear_k_vec", "linear_k_direction"),
-    ("linear_vfn_q_pts", "linear_geo_query_points"),
-    ("linear_vfn_v_pts", "linear_geo_value_points"),
-    ("vfn_vlinear", "geo_point_mixer"),
-    (".gbf.", ".radial_basis."),
-    (".radial_basis.anchor_means", ".radial_basis.kernel_means"),
-    (".radial_basis.anchor_var", ".radial_basis.kernel_scales"),
-    (".radial_basis.Linear.", ".radial_basis.proj."),
-    (".geo_point_mixer.Linear.", ".geo_point_mixer.proj."),
-    ("vec_pool", "direction_pool"),
-)
-
-
-def remap_checkpoint_key(key: str) -> str:
-    new_key = key
-    for old, new in CKPT_KEY_RENAMES:
-        new_key = new_key.replace(old, new)
-    return new_key
-
-
-def remap_state_dict_keys(state_dict: dict) -> dict:
-    if not state_dict:
-        return state_dict
-    remapped = state_dict.__class__()
-    for key, value in state_dict.items():
-        remapped[remap_checkpoint_key(key)] = value
-    return remapped
-
 # -----------------------------------------------------------------------------
 # Utility Functions (System & File I/O)
 # -----------------------------------------------------------------------------
@@ -454,7 +420,7 @@ def run_openfold3_predict(sequences, output_dir, job_name="sample"):
 # -----------------------------------------------------------------------------
 
 class ChordFlowModule(pl.LightningModule):
-    def __init__(self, cfg, freeze_recovery_head=False):
+    def __init__(self, cfg, freeze_gsd=False):
         super().__init__()
         self.cfg = cfg
         self.model_cfg = cfg.model
@@ -473,33 +439,15 @@ class ChordFlowModule(pl.LightningModule):
         self.epoch_start_time = 0
 
         self.aatype_tokens = cfg.model.aatype_tokens
-        if freeze_recovery_head:
-            self.freeze_aatypes_recovery_head()
-
-    @staticmethod
-    def remap_state_dict_keys(state_dict: dict) -> dict:
-        return remap_state_dict_keys(state_dict)
+        if freeze_gsd:
+            self.freeze_gsd_parameters()
 
     @classmethod
     def load_weights_from_checkpoint(cls, checkpoint_path, cfg, map_location="cpu"):
         """Build a module from a full Lightning checkpoint or a weights-only state dict."""
-        try:
-            checkpoint = torch.load(
-                checkpoint_path,
-                map_location=map_location,
-                weights_only=True,
-                mmap=True,
-            )
-        except TypeError:
-            checkpoint = torch.load(checkpoint_path, map_location=map_location)
-        except Exception:
-            # Legacy Lightning checkpoints may contain config objects blocked by weights_only.
-            checkpoint = torch.load(
-                checkpoint_path,
-                map_location=map_location,
-                weights_only=False,
-                mmap=True,
-            )
+        checkpoint = torch.load(
+            checkpoint_path, map_location=map_location, weights_only=True, mmap=True
+        )
 
         if not isinstance(checkpoint, dict):
             raise TypeError(f"Unsupported checkpoint format: {type(checkpoint).__name__}")
@@ -516,14 +464,8 @@ class ChordFlowModule(pl.LightningModule):
             )
 
         module = cls(cfg)
-        module.load_state_dict(remap_state_dict_keys(state_dict), strict=True)
+        module.load_state_dict(state_dict, strict=True)
         return module
-
-    def on_load_checkpoint(self, checkpoint):
-        if "state_dict" in checkpoint:
-            checkpoint["state_dict"] = remap_state_dict_keys(checkpoint["state_dict"])
-        if "ema_weights" in checkpoint:
-            checkpoint["ema_weights"] = remap_state_dict_keys(checkpoint["ema_weights"])
 
     # --- Properties ---
 
@@ -557,16 +499,10 @@ class ChordFlowModule(pl.LightningModule):
 
     # --- Setup & Helpers ---
 
-    def freeze_aatypes_recovery_head(self):
-        print("Attempting to freeze 'aatypes_recovery' head...")
-        try:
-            head_to_freeze = self.chord_flow.chordflow_model.aatypes_recovery
-            for param in head_to_freeze.parameters():
-                param.requires_grad = False
-            head_to_freeze.eval()
-            print("'aatypes_recovery' head has been successfully frozen.")
-        except AttributeError:
-            print("ERROR: Could not find 'self.chord_flow.chordflow_model.aatypes_recovery'.")
+    def freeze_gsd_parameters(self):
+        """Freeze the geometry-conditioned sequence decoder for backbone training."""
+        self.chord_flow.chordflow_model.gsd.requires_grad_(False)
+        self.chord_flow.chordflow_model.gsd.eval()
 
     def configure_optimizers(self):
         trainable_params = filter(lambda p: p.requires_grad, self.chord_flow.parameters())

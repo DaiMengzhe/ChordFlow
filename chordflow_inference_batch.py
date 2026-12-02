@@ -3,6 +3,7 @@ import os
 import time
 import glob
 import json
+import hashlib
 import random
 import numpy as np
 import hydra
@@ -127,7 +128,8 @@ class InferenceRunner:
         log.info(f"Using devices: {self.devices}")
 
         self.trainer = Trainer(
-            accelerator="auto", strategy="auto", devices="auto",
+            accelerator="gpu" if self.inference_cfg.use_gpu and torch.cuda.is_available() else "cpu",
+            strategy="auto", devices=(self.devices or 1) if self.inference_cfg.use_gpu and torch.cuda.is_available() else 1,
             inference_mode=True, logger=False, enable_progress_bar=False
         )
 
@@ -155,6 +157,12 @@ class InferenceRunner:
         output_chain_feats = inference_prepare(pdb_path, task=task)
         length_receptor = int(output_chain_feats['length_receptor'])
         total_len = int(output_chain_feats['length_all'])
+        esm_embedding = np.asarray(esm_embedding)
+        if esm_embedding.shape != (length_receptor, 2560) or not np.isfinite(esm_embedding).all():
+            raise ValueError(
+                f"Expected finite receptor ESM features of shape {(length_receptor, 2560)}, "
+                f"got {esm_embedding.shape}"
+            )
         max_hotspots = self.inference_cfg.get('max_hotspots', 8)
 
         if hotspots is not None:
@@ -197,6 +205,9 @@ class InferenceRunner:
             .tolist()
         )
         log.info(f'Hotspots from {source}: {selected_positions}')
+
+        if task in ('inverse_design', 'forward_predict'):
+            esm_embedding = np.pad(esm_embedding, ((0, total_len - length_receptor), (0, 0)))
 
         self.receptor_cache = {
             'esm_embedding': esm_embedding,
@@ -281,7 +292,7 @@ def extract_sequence_from_fasta(fasta_path):
 
 @hydra.main(version_base=None, config_path="config", config_name="inference.yaml")
 def main_loop(cfg: DictConfig) -> None:
-    log.info(f'Starting batch inference with {cfg.inference.num_gpus} GPUs')
+    log.info('Starting batch inference')
 
     configured_seed = cfg.inference.get('seed', 'random')
     if configured_seed == 'random' or configured_seed is None:
@@ -293,6 +304,9 @@ def main_loop(cfg: DictConfig) -> None:
     torch.manual_seed(seed)
     log.info(f'Using seed: {seed}')
 
+    pdb_files = sorted(glob.glob(cfg.pdb_path))
+    if not pdb_files:
+        raise FileNotFoundError(f"No PDB files matched: {cfg.pdb_path}")
     sampler = InferenceRunner(cfg)
 
     shared_esm_embedding = None
@@ -303,22 +317,26 @@ def main_loop(cfg: DictConfig) -> None:
         shared_esm_embedding = safe_torch_load(esm_path, map_location='cpu')
         if isinstance(shared_esm_embedding, torch.Tensor):
             shared_esm_embedding = shared_esm_embedding.cpu().numpy()
+    elif esm_path:
+        raise FileNotFoundError(f"ESM embedding does not exist: {esm_path}")
     else:
-        log.warning("No valid esm_path provided in config. Will compute ESM for each PDB.")
+        log.info("Computing ESM features for each receptor.")
 
-    pdb_files = glob.glob(cfg.pdb_path)
-    if not pdb_files:
-        log.error(f"No PDB files matched: {cfg.pdb_path}")
-        return
 
     log.info(f"Found {len(pdb_files)} PDB files for batch inference.")
     all_results = []
-    out_dir = cfg.get("save_dir", "./")
+    out_dir = Path(cfg.get("save_dir", "./"))
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / 'run_metadata.json').write_text(json.dumps({'seed': seed, 'inputs': pdb_files}, indent=2))
 
     for pdb_idx, current_pdb_path in enumerate(pdb_files):
         basename = os.path.basename(current_pdb_path).replace(".pdb", "")
         log.info(f"========== Processing [{pdb_idx+1}/{len(pdb_files)}]: {basename} ==========")
         start_time = time.time()
+        input_id = hashlib.sha256(str(Path(current_pdb_path).resolve()).encode()).hexdigest()[:8]
+        current_dir = out_dir / f"{basename}_{input_id}" if len(pdb_files) > 1 else out_dir
+        current_dir.mkdir(parents=True, exist_ok=True)
+        sampler.chordflow_module.flowmatcher_cfg.inference_write_dir = str(current_dir)
 
         sampler.prepare_receptor(
             pdb_path=current_pdb_path,
@@ -331,22 +349,23 @@ def main_loop(cfg: DictConfig) -> None:
 
         num_designs = cfg.inference.get('num_designs', 4)
         for seq_idx in range(num_designs):
-            fasta_path = os.path.join(out_dir, f"inverse_design_{seq_idx}.fasta")
-
-            if os.path.exists(fasta_path):
-                seq = extract_sequence_from_fasta(fasta_path)
-
-                record = {
-                    'name': f"{basename}_model_{seq_idx}",
-                    'seq_idx': seq_idx,
-                    'sequence': seq
-                }
-                all_results.append(record)
-
-                new_fasta_path = os.path.join(out_dir, f"{basename}_design_{seq_idx}.fasta")
-                os.rename(fasta_path, new_fasta_path)
+            record = {'name': f'{basename}_model_{seq_idx}', 'seq_idx': seq_idx,
+                      'input_pdb': current_pdb_path}
+            if cfg.task == 'inverse_design':
+                fasta_path = current_dir / f'inverse_design_{seq_idx}.fasta'
+                if not fasta_path.exists():
+                    raise RuntimeError(f"Expected FASTA was not generated: {fasta_path}")
+                record['sequence'] = extract_sequence_from_fasta(fasta_path)
+                new_path = current_dir / f'{basename}_design_{seq_idx}.fasta'
+                fasta_path.replace(new_path)
+                record['fasta_path'] = str(new_path)
             else:
-                log.warning(f"Expected FASTA was not generated: {fasta_path}")
+                structures = sorted(current_dir.glob(f'{cfg.task}_{seq_idx}_*.pdb'),
+                                    key=lambda p: p.stat().st_mtime_ns)
+                if not structures:
+                    raise RuntimeError(f"No structure generated for {basename}, design {seq_idx}")
+                record['pdb_path'] = str(structures[-1])
+            all_results.append(record)
 
         elapsed_time = time.time() - start_time
         log.info(f"Finished {basename} in {elapsed_time:.2f}s")

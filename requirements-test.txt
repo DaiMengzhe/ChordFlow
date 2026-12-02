@@ -1,0 +1,14 @@
+# Install PyTorch for your platform before this file.
+biopython
+numpy
+scipy
+pandas
+einops
+hydra-core
+torch-geometric>=2.5
+pytorch-lightning
+fair-esm
+wandb
+rdkit
+pytest
+easydict

@@ -1,16 +1,10 @@
 # Model checkpoints
 
-Checkpoint files are intentionally excluded from regular Git because they are larger than GitHub's normal file limit.
+Run `python scripts/download_weights.py` from the repository root to install the trained tensors with the current GSD parameter names:
 
-The weights-only checkpoints are:
+- `ckpt/ChordFlow.ckpt`: binder and sequence design.
+- `ckpt/InduceFlow.ckpt`: peptide-adapted ChordFlow-PEP used by InduceFlow.
 
-```text
-ckpt/ChordFlow.ckpt
-ckpt/InduceFlow.ckpt
-```
+The installer checks the published source hashes before writing new weight files. Existing source files can be supplied through `--source-dir`. The runtime loader uses strict parameter matching and does not remap old names.
 
-They contain the EMA model state dict only. Optimizer state, callbacks, training progress, hyperparameters, and duplicate non-EMA weights have been removed.
-
-Store published weights in GitHub Releases, Git LFS, Hugging Face, Zenodo, or another artifact service and document the download URL in the root README.
-
-Release page: https://github.com/DaiMengzhe/ChordFlow/releases/tag/v1.0.0
+The tensors have not been retrained for the corrected GE-IPA direction transform. Reevaluate design performance before using this implementation for scientific comparisons. Checkpoints are excluded from Git because each exceeds GitHub's ordinary file-size limit.

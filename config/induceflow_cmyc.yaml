@@ -1,0 +1,25 @@
+# Computational settings described in MYC-MAIN DOCUMENT-1201-YSY.
+defaults:
+  - induceflow
+  - _self_
+
+target:
+  sequence: SVRVLRQIS
+  ss_tendency: EEEEEEEEE
+
+generation:
+  binder_len: 100
+  binder_len_min: 70
+  binder_len_max: 125
+  seqs_per_cycle: 16
+  max_cycles: 5
+
+scoring:
+  ranking: composite
+  min_ipsae: null
+  min_target_plddt: null
+  min_ptm: 0.80
+  min_iptm: 0.80
+
+runner:
+  num_runs: 1

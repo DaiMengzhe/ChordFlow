@@ -5,7 +5,7 @@ from model.base_layers import Linear, FlashCrossAttention
 from data.common import utils as cu
 
 from data.flow_matcher import rta_to_atom14_without_aatype
-from model.aatype_update import StructureAwareSequenceHead
+from model.gsd import GeometryConditionedSequenceDecoder
 
 class ChordFlowModel(nn.Module):
 
@@ -38,7 +38,7 @@ class ChordFlowModel(nn.Module):
                 nn.LayerNorm(node_embed_size),
         )
 
-        self.aatypes_recovery = StructureAwareSequenceHead(
+        self.gsd = GeometryConditionedSequenceDecoder(
             node_dim=node_embed_size,
             edge_dim=node_embed_size // 2,
             num_classes=21,
@@ -150,7 +150,7 @@ class ChordFlowModel(nn.Module):
 
 
         new_atom_N_Ca_C_O = pred_atom14[:, :, [0, 1, 2, 3], :]
-        pred_logits = self.aatypes_recovery(
+        pred_logits = self.gsd(
             aatype_logits,
             new_atom_N_Ca_C_O,
             node_mask,
