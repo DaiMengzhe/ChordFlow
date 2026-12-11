@@ -2,7 +2,7 @@
 
 ChordFlow jointly samples protein backbones and amino-acid sequences. It can generate a monomer from its length, design a binder for a fixed receptor, or redesign a sequence on a fixed backbone.
 
-![ChordFlow architecture and benchmarks](docs/images/chordflow-readme.svg)
+[![ChordFlow architecture and benchmarks](docs/images/chordflow-readme.png)](docs/images/chordflow-readme.png?raw=true)
 
 ## Installation
 
@@ -58,4 +58,4 @@ python -m pip install boltz PeptideBuilder
 python induceflow.py --config-name induceflow_cmyc
 ```
 
-![InduceFlow workflow and predicted complexes](docs/images/induceflow-manuscript.jpeg)
+[![InduceFlow workflow and predicted complexes](docs/images/induceflow-readme.png)](docs/images/induceflow-readme.png?raw=true)
