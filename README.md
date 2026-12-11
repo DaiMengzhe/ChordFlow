@@ -12,7 +12,7 @@ conda activate chordflow
 python scripts/download_weights.py
 ```
 
-To download a single [checkpoint](https://github.com/DaiMengzhe/ChordFlow/releases/tag/v2.0.0), add `--weights monomer` or another preset from the table.
+To download a single [checkpoint](https://github.com/DaiMengzhe/ChordFlow/releases/tag/v1.0.0), add `--weights monomer` or another preset from the table.
 
 ## Models
 
