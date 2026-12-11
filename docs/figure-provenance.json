@@ -1,9 +1,0 @@
-{
-  "source": "MYC-MAIN DOCUMENT-1201-YSY.docx",
-  "source_sha256": "2bce0e00d8c3e98d93524efc6e19542b73fcd934ca895356dffff032ce011da0",
-  "assets": {
-    "chordflow-manuscript.png": "c26ebb7490185454f0a1fc53d931b16134d7b46564cc9d00898ca1596feefbcc",
-    "chordflow-manuscript.svg": "caa9e842390e96b0c9cefba3cc544a63f91c1c9788b9c97ce1a7044e619d8018",
-    "induceflow-manuscript.jpeg": "0052ba9c0a77c554808ac53f081e78fecb2ee4776ad81359944a16d473825a40"
-  }
-}

@@ -12,7 +12,7 @@ conda activate chordflow
 python scripts/download_weights.py
 ```
 
-To download a single model, add `--weights monomer` or another preset from the table.
+To download a single [checkpoint](https://github.com/DaiMengzhe/ChordFlow/releases/tag/v2.0.0), add `--weights monomer` or another preset from the table.
 
 ## Models
 
@@ -59,5 +59,3 @@ python induceflow.py --config-name induceflow_cmyc
 ```
 
 ![InduceFlow workflow and predicted complexes](docs/images/induceflow-manuscript.jpeg)
-
-[Model weights](ckpt/README.md) · [Methods and usage](docs/methods.md) · [Monomer benchmarks](benchmarks/monomer/README.md) · [Validation](docs/validation.md)
