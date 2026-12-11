@@ -444,25 +444,10 @@ class ChordFlowModule(pl.LightningModule):
 
     @classmethod
     def load_weights_from_checkpoint(cls, checkpoint_path, cfg, map_location="cpu"):
-        """Build a module from a full Lightning checkpoint or a weights-only state dict."""
-        checkpoint = torch.load(
-            checkpoint_path, map_location=map_location, weights_only=True, mmap=True
-        )
+        """Read a tensor-only release into the explicitly selected architecture."""
+        from safetensors.torch import load_file
 
-        if not isinstance(checkpoint, dict):
-            raise TypeError(f"Unsupported checkpoint format: {type(checkpoint).__name__}")
-
-        if isinstance(checkpoint.get("ema_weights"), dict):
-            state_dict = checkpoint["ema_weights"]
-        elif isinstance(checkpoint.get("state_dict"), dict):
-            state_dict = checkpoint["state_dict"]
-        elif checkpoint and all(isinstance(value, torch.Tensor) for value in checkpoint.values()):
-            state_dict = checkpoint
-        else:
-            raise ValueError(
-                "Checkpoint does not contain ema_weights, state_dict, or a weights-only tensor map."
-            )
-
+        state_dict = load_file(str(checkpoint_path), device=str(map_location))
         module = cls(cfg)
         module.load_state_dict(state_dict, strict=True)
         return module

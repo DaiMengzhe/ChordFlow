@@ -16,7 +16,9 @@ target:
 tools:
   python_exec: auto
   chordflow_script: chordflow_inference_batch.py
-  ckpt_path: ckpt/InduceFlow.ckpt
+  weights: peptide
+  weights_dir: ckpt
+  ckpt_path: null
   boltz_exec: boltz
   boltz_extra_args: ""
 

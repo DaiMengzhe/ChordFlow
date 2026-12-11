@@ -11,6 +11,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import torch
 from omegaconf import OmegaConf
+from safetensors.torch import load_file
 from data.common.rigid_utils import Rigid, Rotation
 from model.geometry_enhanced_ipa import GeometryEnhancedInvariantPointAttention
 
@@ -24,8 +25,7 @@ def proper_rotations(shape):
 def audit(checkpoint, trials=5):
     cfg = OmegaConf.load(Path(__file__).resolve().parents[1] / 'config/chordflow.yaml')
     config = cfg.model.binder_design.ipa_cfg
-    state = torch.load(checkpoint, map_location='cpu', weights_only=True)
-    state = state.get('ema_weights', state.get('state_dict', state))
+    state = load_file(str(checkpoint))
     prefix = 'chord_flow.chordflow_model.docker.ipa_0.'
     weights = {k.removeprefix(prefix): v for k, v in state.items() if k.startswith(prefix)}
     if not weights:

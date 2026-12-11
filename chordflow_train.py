@@ -7,7 +7,8 @@ from pytorch_lightning.loggers.wandb import WandbLogger
 from pytorch_lightning.utilities.rank_zero import rank_zero_only
 from data.BinderDataset import BaseDataset, dataset_creation, BinderDataModule
 from model.chordflow_module import ChordFlowModule
-from pytorch_lightning.callbacks import ModelCheckpoint
+from safetensors.torch import save_file
+from pathlib import Path
 import pytorch_lightning as pl
 from utils.device_utils import available_cuda_device_indices
 
@@ -34,6 +35,19 @@ def get_available_device(num_device):
 
 
 log = get_pylogger(__name__)
+
+
+class ExportWeights(pl.Callback):
+    """Atomically refresh a single inference file after each training pass."""
+
+    def on_train_epoch_end(self, trainer, pl_module):
+        if trainer.is_global_zero:
+            config = pl_module.train_cfg.checkpointer
+            target = Path(config.dirpath) / config.filename
+            target.parent.mkdir(parents=True, exist_ok=True)
+            temporary = target.with_suffix(".partial")
+            save_file(pl_module.state_dict(), str(temporary))
+            temporary.replace(target)
 
 
 class Training:
@@ -68,8 +82,6 @@ class Training:
         )
 
     def train(self):
-        callbacks = []
-
         if self.train_cfg.debug:
             log.info("Debug mode enabled")
             logger = None
@@ -80,16 +92,6 @@ class Training:
                 **self.train_cfg.wandb
             )
 
-            callbacks.append(ModelCheckpoint(
-                monitor=None,
-                save_last=True,
-                save_top_k=-1,
-                every_n_epochs=1,
-                save_on_train_epoch_end=True,
-                filename='chordflow_{epoch:03d}_{train_loss:.4f}',
-                dirpath=self.train_cfg.checkpointer.dirpath,
-            ))
-
             ckpt_dir = self.train_cfg.checkpointer.dirpath
             os.makedirs(ckpt_dir, exist_ok=True)
             log.info(f'Checkpoints will be saved to {ckpt_dir}')
@@ -99,7 +101,8 @@ class Training:
             **self.train_cfg.trainer,
             devices=self.train_device_ids,
             logger=logger,
-            callbacks=callbacks,
+            enable_checkpointing=False,
+            callbacks=[ExportWeights()],
             use_distributed_sampler=False,
             enable_progress_bar=True,
             enable_model_summary=True,
@@ -108,7 +111,7 @@ class Training:
 
         trainer.fit(self.model, datamodule=self.datamodule)
 
-        trainer.save_checkpoint(os.path.join(self.train_cfg.checkpointer.dirpath, 'ChordFlow.ckpt'))
+
 
 
 @hydra.main(version_base=None, config_path="config", config_name="chordflow.yaml")

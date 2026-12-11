@@ -1,61 +1,62 @@
-"""Install the published trained tensors in the current GSD checkpoint format.
-
-This is a one-time installation step. The model loader accepts current parameter
-names only. GE-IPA uses Rv; these tensors have not been retrained for that change.
-"""
+"""Install verified ChordFlow release tensors. Omit --weights for all five models."""
 import argparse
 import hashlib
+import json
 from pathlib import Path
+import shutil
+import sys
+import tempfile
 from urllib.request import urlopen
 
-import torch
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from model.weights import WEIGHTS
 
-RELEASE = 'https://github.com/DaiMengzhe/ChordFlow/releases/download/v1.0.0'
-SOURCES = {
-    'ChordFlow': '8db99599ccdb3ebd33f17f1d2417a1b25f55515909518f4e873317c31c68fa49',
-    'InduceFlow': '95c6a43abc23875338df4ac557ef979ce6f5e45e81ac083a29628f389616b2d1',
-}
+MANIFEST = json.loads((ROOT / "ckpt/weights.json").read_text())
+RELEASE = "https://github.com/DaiMengzhe/ChordFlow/releases/download/" + MANIFEST["version"]
 
 
-def install(source, destination, expected_sha256):
-    if hashlib.sha256(source.read_bytes()).hexdigest() != expected_sha256:
-        raise ValueError(f'Published checkpoint checksum does not match: {source.name}')
-    weights = torch.load(source, map_location='cpu', weights_only=True)
-    current = {key.replace('.aatypes_recovery.', '.gsd.'): value for key, value in weights.items()}
-    if len(current) != len(weights) or not any('.gsd.' in key for key in current):
-        raise ValueError('Unexpected checkpoint parameter layout')
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    temporary = destination.with_suffix('.tmp')
-    torch.save(current, temporary)
-    check = torch.load(temporary, map_location='cpu', weights_only=True)
-    if check.keys() != current.keys() or any(not torch.equal(check[k], v) for k, v in current.items()):
-        raise RuntimeError('Checkpoint verification failed')
-    temporary.replace(destination)
-    print(f'Installed {destination}: {len(current)} tensors; values unchanged.')
+def digest(path):
+    sha = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            sha.update(block)
+    return sha.hexdigest()
+
+
+def install(name, output_dir, source_dir=None, verify_only=False):
+    filename = WEIGHTS[name].filename
+    expected = MANIFEST["sha256"][filename]
+    target = output_dir / filename
+    if target.is_file() and digest(target) == expected:
+        print(f"Verified {target}")
+        return
+    if verify_only:
+        raise ValueError(f"Missing file or checksum mismatch for {filename}")
+    output_dir.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output_dir) as directory:
+        temp = Path(directory) / filename
+        source = ((source_dir / filename).open("rb") if source_dir
+                  else urlopen(f"{RELEASE}/{filename}", timeout=180))
+        with source, temp.open("wb") as out:
+            shutil.copyfileobj(source, out, length=1024 * 1024)
+        if digest(temp) != expected:
+            raise ValueError(f"Release checksum mismatch for {filename}")
+        temp.replace(target)
+    print(f"Installed {target}")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--output-dir', type=Path, default=Path('ckpt'))
-    parser.add_argument('--source-dir', type=Path, help='Use already downloaded v1.0.0 source files')
+    parser.add_argument("--weights", nargs="+", choices=WEIGHTS, default=list(WEIGHTS))
+    parser.add_argument("--output-dir", type=Path, default=ROOT / "ckpt")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--source-dir", type=Path, help="Copy the release files from a local directory")
+    group.add_argument("--verify-only", action="store_true", help="Check installed files offline")
     args = parser.parse_args()
-    source_dir = args.source_dir or args.output_dir / 'download-cache'
-    source_dir.mkdir(parents=True, exist_ok=True)
-    for name, checksum in SOURCES.items():
-        source = source_dir / f'{name}.ckpt'
-        if not source.exists():
-            if args.source_dir:
-                raise FileNotFoundError(source)
-            partial = source.with_suffix('.download')
-            with urlopen(f'{RELEASE}/{name}.ckpt', timeout=120) as response, partial.open('wb') as out:
-                while chunk := response.read(1024 * 1024):
-                    out.write(chunk)
-            partial.replace(source)
-        destination = args.output_dir / f'{name}.ckpt'
-        if source.resolve() == destination.resolve():
-            raise ValueError('Source and output directories must differ')
-        install(source, destination, checksum)
+    for name in args.weights:
+        install(name, args.output_dir, args.source_dir, args.verify_only)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()

@@ -970,6 +970,7 @@ class InduceFlow:
             f"flowmatcher.inference_write_dir={save_dir}",
             f"inference.num_designs={num_designs}",
             f"inference.seed={seed}",
+            f"weights={self.args.weights}",
             f"inference.ckpt_path={self.args.ckpt_path}",
         ]
         if extra_overrides:
@@ -1443,6 +1444,15 @@ def build_induceflow_args(cfg: DictConfig, run_index: Optional[int] = None, run_
     flat = {}
     for section in ["paths", "tools", "generation", "scoring", "optimization"]:
         flat.update(resolved.get(section, {}) or {})
+
+    from model.weights import get_weights
+
+    flat.setdefault("weights", "peptide")
+    spec = get_weights(flat["weights"])
+    if spec.monomer:
+        raise ValueError("InduceFlow requires peptide or binder weights")
+    if not flat.get("ckpt_path"):
+        flat["ckpt_path"] = str(Path(flat.get("weights_dir", "ckpt")) / spec.filename)
 
     runner = resolved.get("runner", {}) or {}
     if run_index is not None:

@@ -30,6 +30,7 @@ binder_design/
 
 # Large model/data artifacts
 *.ckpt
+*.safetensors
 *.pt
 *.pth
 *.pkl

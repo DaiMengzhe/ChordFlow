@@ -1,0 +1,10 @@
+{
+  "version": "v2.0.0",
+  "sha256": {
+    "ChordFlow.safetensors": "0ec4f379134c81cec59af389d17a7da3a5d6b221bda5e3ff91d118d37c079754",
+    "ChordFlow-PEP.safetensors": "92784247a78621520bc7a0c24a1fe917ed0ea84a39b2d6dca78778a5157bfc46",
+    "ChordFlow-Monomer.safetensors": "c3c2230d129e7d469bf368ddb1767c4998ce43623091231b146d795c78d6c00d",
+    "ChordFlow-Monomer-IPA.safetensors": "48c38f7f5f80d73f5ee08cc432f9728627f23afad632448282a2ddf57ff324db",
+    "ChordFlow-Monomer-MLP.safetensors": "e6ff5bda8abd97a0dd0238d60ce3aa878516744a400be8de1dee4f6eb4f7f727"
+  }
+}

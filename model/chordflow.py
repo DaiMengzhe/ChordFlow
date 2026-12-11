@@ -4,17 +4,21 @@ import torch.nn as nn
 from model.chordflow_model import ChordFlowModel
 from model.edge_embed import EdgeEmbedder2
 from model.node_embed import NodeEmbedder
+from model.monomer_features import MonomerNodeEmbedder, MonomerEdgeEmbedder
+from model.weights import get_weights
 
 
 class ChordFlow(nn.Module):
     def __init__(self, cfg):
         super().__init__()
-        if cfg.task != 'binder_design':
-            raise ValueError(f'Invalid task: {cfg.task}')
-
-        self.node_embedder = NodeEmbedder(cfg.node_embed)
-        self.edge_embedder = EdgeEmbedder2(cfg.edge_embed)
-        self.chordflow_model = ChordFlowModel(cfg.binder_design)
+        self.spec = get_weights(cfg.variant)
+        if self.spec.monomer:
+            self.node_embedder = MonomerNodeEmbedder()
+            self.edge_embedder = MonomerEdgeEmbedder()
+        else:
+            self.node_embedder = NodeEmbedder(cfg.node_embed)
+            self.edge_embedder = EdgeEmbedder2(cfg.edge_embed)
+        self.chordflow_model = ChordFlowModel(cfg.binder_design, self.spec)
 
     def forward(self, input_feats):
         node_mask = input_feats['res_mask']
@@ -22,6 +26,16 @@ class ChordFlow(nn.Module):
         fixed_mask = input_feats['fixed_mask']
         chain_idx = input_feats['chain_idx']
         res_idx = input_feats['residue_idx']
+
+        if self.spec.monomer:
+            node = self.node_embedder(input_feats)
+            edge = self.edge_embedder(node, input_feats)
+            return self.chordflow_model(
+                node * node_mask[..., None], edge * edge_mask[..., None],
+                input_feats['trans_t'], input_feats['rotmats_t'], fixed_mask,
+                node_mask, edge_mask, res_idx, chain_idx,
+                freeze_backbone=input_feats.get('freeze_backbone', False),
+            )
 
         hotspots = input_feats.get('hotspots')
         if hotspots is None:

@@ -17,6 +17,8 @@ import warnings
 from pathlib import Path
 
 from model.chordflow_module import ChordFlowModule
+from model.weights import configure_inference, get_weights
+from data.monomer import read_backbone, sample_monomer, write_sample
 from data.binder_prepare import inference_prepare
 from data.BinderDataset import PaddingCollate
 from data.conditioning import (
@@ -290,6 +292,33 @@ def extract_sequence_from_fasta(fasta_path):
     return "".join(seq)
 
 
+def run_monomers(cfg, spec, pdb_files, out_dir, metadata):
+    device = torch.device("cuda" if cfg.inference.use_gpu and torch.cuda.is_available() else "cpu")
+    module = ChordFlowModule.load_weights_from_checkpoint(cfg.inference.ckpt_path, cfg)
+    model = module.chord_flow.to(device).eval()
+    noise = cfg.monomer.noise
+    if noise is None:
+        noise = spec.inverse_noise if cfg.task == "inverse_design" else 20.0
+    metadata.update(noise=noise, temperature=cfg.monomer.temperature, device=str(device))
+    if not pdb_files:
+        metadata["monomer_len"] = cfg.monomer_len
+    results = []
+    for index, pdb in enumerate(pdb_files or [None]):
+        backbone = read_backbone(pdb, device) if pdb else None
+        prefix = f"{index}_{Path(pdb).stem}" if pdb else f"length_{cfg.monomer_len}"
+        for n in range(cfg.inference.num_designs):
+            prediction = sample_monomer(
+                model, cfg.flowmatcher, cfg.monomer_len, device, backbone=backbone,
+                temperature=cfg.monomer.temperature, noise=noise,
+            )
+            record = write_sample(out_dir, f"{prefix}_sample_{n}", prediction, pdb)
+            record.update(weights=cfg.weights, seq_idx=n)
+            results.append(record)
+    (out_dir / "run_metadata.json").write_text(json.dumps(metadata, indent=2))
+    (out_dir / "all_designed_results.json").write_text(json.dumps(results, indent=2))
+    log.info(f"Saved {len(results)} monomer designs to {out_dir}")
+
+
 @hydra.main(version_base=None, config_path="config", config_name="inference.yaml")
 def main_loop(cfg: DictConfig) -> None:
     log.info('Starting batch inference')
@@ -304,9 +333,27 @@ def main_loop(cfg: DictConfig) -> None:
     torch.manual_seed(seed)
     log.info(f'Using seed: {seed}')
 
-    pdb_files = sorted(glob.glob(cfg.pdb_path))
-    if not pdb_files:
+    # Resolve inputs before allocating a network. Unconditional sampling needs no PDB.
+    preset = get_weights(cfg.get("weights", "binder"))
+    generation = preset.task(cfg.get("task", "auto")) == "monomer_design"
+    pdb_files = [] if generation else sorted(glob.glob(cfg.pdb_path))
+    if not generation and not pdb_files:
         raise FileNotFoundError(f"No PDB files matched: {cfg.pdb_path}")
+    spec = configure_inference(cfg)
+    if not Path(cfg.inference.ckpt_path).is_file():
+        raise FileNotFoundError(
+            f"Missing {cfg.inference.ckpt_path}. Run python scripts/download_weights.py --weights {cfg.weights}"
+        )
+    out_dir = Path(cfg.save_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    metadata = dict(seed=seed, inputs=pdb_files, weights=cfg.weights, task=cfg.task,
+                    checkpoint=Path(cfg.inference.ckpt_path).name,
+                    num_timesteps=cfg.flowmatcher.sampling.num_timesteps)
+    log.info(f"Using {cfg.weights} for {cfg.task} with {metadata['num_timesteps']} time points")
+    if spec.monomer:
+        if cfg.hotspots is not None or cfg.esm_path is not None:
+            raise ValueError("Single-chain models do not accept receptor features or hotspots")
+        return run_monomers(cfg, spec, pdb_files, out_dir, metadata)
     sampler = InferenceRunner(cfg)
 
     shared_esm_embedding = None
@@ -325,9 +372,7 @@ def main_loop(cfg: DictConfig) -> None:
 
     log.info(f"Found {len(pdb_files)} PDB files for batch inference.")
     all_results = []
-    out_dir = Path(cfg.get("save_dir", "./"))
-    out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / 'run_metadata.json').write_text(json.dumps({'seed': seed, 'inputs': pdb_files}, indent=2))
+    (out_dir / 'run_metadata.json').write_text(json.dumps(metadata, indent=2))
 
     for pdb_idx, current_pdb_path in enumerate(pdb_files):
         basename = os.path.basename(current_pdb_path).replace(".pdb", "")
@@ -350,7 +395,7 @@ def main_loop(cfg: DictConfig) -> None:
         num_designs = cfg.inference.get('num_designs', 4)
         for seq_idx in range(num_designs):
             record = {'name': f'{basename}_model_{seq_idx}', 'seq_idx': seq_idx,
-                      'input_pdb': current_pdb_path}
+                      'input_pdb': current_pdb_path, 'weights': cfg.weights}
             if cfg.task == 'inverse_design':
                 fasta_path = current_dir / f'inverse_design_{seq_idx}.fasta'
                 if not fasta_path.exists():

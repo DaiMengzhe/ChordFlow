@@ -206,7 +206,7 @@ class ProteinFeatures(nn.Module):
         return E, E_idx
 
 class GeometryConditionedSequenceDecoder(nn.Module):
-    def __init__(self, node_dim, edge_dim, num_classes=21):
+    def __init__(self, node_dim, edge_dim, num_classes=21, num_layers=10):
         """
         Decode amino-acid identities from residue features and backbone geometry.
 
@@ -226,7 +226,7 @@ class GeometryConditionedSequenceDecoder(nn.Module):
         self.geometry_edge_projection = nn.Linear(edge_dim, edge_dim)
 
         self.refinement_gnn = GSDGraphNetwork(
-            num_layers=10,
+            num_layers=num_layers,
             d_emb=edge_dim,
             n_heads=4,
             dropout=0.1

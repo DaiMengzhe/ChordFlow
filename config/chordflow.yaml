@@ -59,13 +59,9 @@ Training:
     enabled: false
   checkpointer:
     dirpath: ckpt/${Training.wandb.project}/${Training.wandb.name}
-    filename: "{epoch:03d}-{train_loss:.4f}"
-    save_last: False
-    save_top_k: -1
-    every_n_epochs: 2
-    monitor: null
+    filename: ChordFlow.safetensors
   optimizer:
-    lr: 5e-5
+    lr: 1e-4
     weight_decay: 1e-3
   wandb:
     name: ChordFlow
@@ -94,7 +90,7 @@ Training:
   aux_loss_weight: 2.0
 
 model:
-  task: binder_design
+  variant: binder
   aatype_tokens: 21
   node_embed:
     feat_dim: 16

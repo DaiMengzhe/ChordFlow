@@ -307,7 +307,51 @@ class GeometryEnhancedInvariantPointAttention(nn.Module):
         return self.linear_out(torch.cat(o_feats, dim=-1))
 
 
-InvariantPointAttention = GeometryEnhancedInvariantPointAttention
+class InvariantPointAttention(nn.Module):
+    """Standard IPA in the attention ablation, with its trained point layout."""
+
+    def __init__(self, ipa_conf):
+        super().__init__()
+        c = ipa_conf
+        self.heads, self.hidden = c.no_heads, c.c_hidden
+        self.query_points, self.value_points = c.no_qk_points, c.no_v_points
+        self.linear_q = Linear(c.c_s, self.heads * self.hidden)
+        self.linear_kv = Linear(c.c_s, self.heads * self.hidden * 2)
+        self.linear_q_points = Linear(c.c_s, self.heads * self.query_points * 3)
+        self.linear_kv_points = Linear(c.c_s, self.heads * (self.query_points + self.value_points) * 3)
+        self.linear_b = Linear(c.c_z, self.heads)
+        self.down_z = Linear(c.c_z, c.c_z // 4)
+        self.head_weights = nn.Parameter(torch.zeros(self.heads))
+        ipa_point_weights_init_(self.head_weights)
+        width = self.hidden + 4 * self.value_points + c.c_z // 4
+        self.linear_out = Linear(self.heads * width, c.c_s, init="final")
+
+    def forward(self, s, z, r, mask):
+        batch, length = s.shape[:2]
+        shape = (batch, length, self.heads)
+        q = self.linear_q(s).view(*shape, self.hidden)
+        k, v = self.linear_kv(s).view(*shape, 2 * self.hidden).chunk(2, dim=-1)
+
+        def points(projection):
+            # The standard IPA checkpoint stores separate x, y and z blocks.
+            local = torch.stack(projection(s).chunk(3, dim=-1), dim=-1)
+            return r[..., None].apply(local).reshape(*shape, -1, 3)
+
+        qp = points(self.linear_q_points)
+        kp, vp = points(self.linear_kv_points).split([self.query_points, self.value_points], dim=-2)
+        distance = (qp[:, :, None] - kp[:, None]).square().sum(dim=(-1, -2))
+        scale = nn.functional.softplus(self.head_weights) / math.sqrt(3 * self.query_points * 4.5)
+        logits = torch.einsum("bihd,bjhd->bijh", q, k) / math.sqrt(3 * self.hidden)
+        logits = logits + self.linear_b(z) / math.sqrt(3) - 0.5 * distance * scale
+        valid = mask[:, :, None] * mask[:, None]
+        weights = (logits + 1e5 * (valid[..., None] - 1)).softmax(dim=2)
+        scalar = torch.einsum("bijh,bjhd->bihd", weights, v)
+        local = r[..., None, None].invert_apply(torch.einsum("bijh,bjhpc->bihpc", weights, vp))
+        norms = (local.square().sum(-1) + 1e-8).sqrt()
+        pair = torch.einsum("bijh,bijc->bihc", weights, self.down_z(z))
+        return self.linear_out(torch.cat([
+            scalar.flatten(2), *local.flatten(2, 3).unbind(-1), norms.flatten(2), pair.flatten(2)
+        ], dim=-1))
 
 
 class StructureModuleTransition(nn.Module):

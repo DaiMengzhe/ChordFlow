@@ -526,9 +526,9 @@ class FlowMatcher:
         separate_t = self.config.separate_t
         if separate_t:
             u = torch.rand((batch_size,), device=self.device)
+            # Separate-time task mixture in Methods: 10% forward, 10% inverse, 80% joint.
             forward_fold_mask = (u < 0.1).float()
-            inverse_fold_mask = (u < 0.5).float() * \
-                (u >= 0.1).float()
+            inverse_fold_mask = ((u >= 0.1) & (u < 0.2)).float()
 
             normal_structure_t = self.sample_t(batch_size)
             inverse_fold_structure_t = torch.ones((batch_size,), device=self.device)

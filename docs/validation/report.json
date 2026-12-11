@@ -8,8 +8,8 @@
   "timesteps": 3,
   "results": [
     {
-      "checkpoint": "ChordFlow.ckpt",
-      "sha256": "40e8d316fff83f930811997a518e81d3c7086bf30b4cecd7bffc2e5211c14128",
+      "checkpoint": "ChordFlow.safetensors",
+      "sha256": "0ec4f379134c81cec59af389d17a7da3a5d6b221bda5e3ff91d118d37c079754",
       "parameter_count": 36075037,
       "strict_load": true,
       "training_loss": 6.325333118438721,
@@ -55,7 +55,7 @@
             0,
             16
           ],
-          "pdb": "outputs/gsd_current/smoke/ChordFlow_binder_design.pdb"
+          "pdb": "outputs/validated/smoke/ChordFlow_binder_design.pdb"
         },
         "inverse_design": {
           "atoms_shape": [
@@ -82,13 +82,13 @@
             6,
             1
           ],
-          "pdb": "outputs/gsd_current/smoke/ChordFlow_inverse_design.pdb"
+          "pdb": "outputs/validated/smoke/ChordFlow_inverse_design.pdb"
         }
       }
     },
     {
-      "checkpoint": "InduceFlow.ckpt",
-      "sha256": "28df99c63c3d315e9bb9933f4d3b7dc85c84cd54a795ca163fd2ab0193bf39a5",
+      "checkpoint": "ChordFlow-PEP.safetensors",
+      "sha256": "92784247a78621520bc7a0c24a1fe917ed0ea84a39b2d6dca78778a5157bfc46",
       "parameter_count": 36075037,
       "strict_load": true,
       "training_loss": 6.48612117767334,
@@ -134,7 +134,7 @@
             0,
             16
           ],
-          "pdb": "outputs/gsd_current/smoke/InduceFlow_binder_design.pdb"
+          "pdb": "outputs/validated/smoke/ChordFlow-PEP_binder_design.pdb"
         },
         "inverse_design": {
           "atoms_shape": [
@@ -161,7 +161,7 @@
             14,
             1
           ],
-          "pdb": "outputs/gsd_current/smoke/InduceFlow_inverse_design.pdb"
+          "pdb": "outputs/validated/smoke/ChordFlow-PEP_inverse_design.pdb"
         }
       }
     }

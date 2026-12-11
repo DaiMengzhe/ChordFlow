@@ -1,17 +1,51 @@
 [
   {
-    "checkpoint": "ChordFlow.ckpt",
+    "weights": "binder",
+    "file": "ChordFlow.safetensors",
     "source_sha256": "8db99599ccdb3ebd33f17f1d2417a1b25f55515909518f4e873317c31c68fa49",
-    "sha256": "40e8d316fff83f930811997a518e81d3c7086bf30b4cecd7bffc2e5211c14128",
-    "renamed_tensors": 307,
+    "sha256": "0ec4f379134c81cec59af389d17a7da3a5d6b221bda5e3ff91d118d37c079754",
+    "tensors": 1359,
+    "bytes": 144493444,
     "tensor_values_unchanged": true,
     "retrained": false
   },
   {
-    "checkpoint": "InduceFlow.ckpt",
+    "weights": "peptide",
+    "file": "ChordFlow-PEP.safetensors",
     "source_sha256": "95c6a43abc23875338df4ac557ef979ce6f5e45e81ac083a29628f389616b2d1",
-    "sha256": "28df99c63c3d315e9bb9933f4d3b7dc85c84cd54a795ca163fd2ab0193bf39a5",
-    "renamed_tensors": 307,
+    "sha256": "92784247a78621520bc7a0c24a1fe917ed0ea84a39b2d6dca78778a5157bfc46",
+    "tensors": 1359,
+    "bytes": 144493444,
+    "tensor_values_unchanged": true,
+    "retrained": false
+  },
+  {
+    "weights": "monomer",
+    "file": "ChordFlow-Monomer.safetensors",
+    "source_sha256": "91db101e3150eb91ec675cab0e0aa2167c26bb0145ed5e8053c65d28d36fa2b7",
+    "sha256": "c3c2230d129e7d469bf368ddb1767c4998ce43623091231b146d795c78d6c00d",
+    "tensors": 1098,
+    "bytes": 101222668,
+    "tensor_values_unchanged": true,
+    "retrained": false
+  },
+  {
+    "weights": "monomer_ipa",
+    "file": "ChordFlow-Monomer-IPA.safetensors",
+    "source_sha256": "96ccc9ad9da4c9853c952a2b61b5091cd98769f2b4e8e44c48bc6b490375afa9",
+    "sha256": "48c38f7f5f80d73f5ee08cc432f9728627f23afad632448282a2ddf57ff324db",
+    "tensors": 954,
+    "bytes": 98530044,
+    "tensor_values_unchanged": true,
+    "retrained": false
+  },
+  {
+    "weights": "monomer_mlp",
+    "file": "ChordFlow-Monomer-MLP.safetensors",
+    "source_sha256": "324bf81bde46cc5f8a9da5172e84a4d3a9996b7066d1273ae3e0fb793025bd61",
+    "sha256": "e6ff5bda8abd97a0dd0238d60ce3aa878516744a400be8de1dee4f6eb4f7f727",
+    "tensors": 857,
+    "bytes": 89935796,
     "tensor_values_unchanged": true,
     "retrained": false
   }

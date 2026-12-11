@@ -2,8 +2,13 @@ defaults:
   - chordflow
   - _self_
 
-task: binder_design
-save_dir: outputs/inference
+weights: binder
+task: auto
+monomer_len: 100
+monomer:
+  temperature: 0.1
+  noise: null
+save_dir: outputs/inference/${weights}
 hotspots: null
 pdb_path: input.pdb
 binder_len: 120
@@ -16,7 +21,7 @@ flowmatcher:
   inference_write_dir: ${save_dir}
   fix: True
   sampling:
-    num_timesteps: 100
+    num_timesteps: null
   rots:
     sampling: True
     sample_schedule: exp
@@ -26,9 +31,10 @@ inference:
   use_gpu: True
   num_gpus: 1
   task: ${task}
-  num_designs: 24
+  num_designs: null
   seed: random
-  ckpt_path: ckpt/ChordFlow.ckpt
+  weights_dir: ckpt
+  ckpt_path: null
   max_hotspots: 8
   auto_hotspot_count: 1
   exposed_fraction: 0.25

@@ -1,6 +1,7 @@
 * text=auto eol=lf
 
 *.ckpt binary
+*.safetensors binary
 *.npy binary
 *.npz binary
 *.pkl binary

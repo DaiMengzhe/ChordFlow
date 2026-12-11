@@ -12,3 +12,4 @@ wandb
 rdkit
 pytest
 easydict
+safetensors>=0.5.3

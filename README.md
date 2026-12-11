@@ -1,160 +1,127 @@
 # ChordFlow
 
-ChordFlow jointly generates protein backbones and amino-acid sequences by flow matching. The backbone is represented as residue-level rigid frames; the sequence evolves from masked tokens to amino-acid identities. This repository contains the model, training code, receptor-conditioned binder design, structure-conditioned sequence design, and the InduceFlow workflow for peptide targets.
+ChordFlow samples protein backbone frames and amino-acid identities by flow matching. It can generate a single chain from its length, design a binder against a fixed receptor, or sample sequences for a supplied backbone.
 
-The computational methods and figures follow *MYC-MAIN DOCUMENT-1201-YSY*. The manuscript also reports unconditional monomer generation. The entry points distributed here cover binder and sequence design; the monomer benchmark model and evaluation pipeline are not included.
-
-## Model
-
-Eight refinement blocks update the backbone using geometry-enhanced invariant point attention (**GE-IPA**), Transformer layers, and local frame updates. A **geometry-conditioned sequence decoder (GSD)** predicts amino-acid identities from the shared residue features and the updated backbone.
-
-GSD builds a graph with up to 30 nearest Cα entries per residue, including the residue itself. Its edges encode 25 ordered distances between N, Cα, C, O and virtual Cβ atoms, relative sequence positions, and receptor–binder boundaries. Ten graph-processing layers update these representations before sequence prediction. The output vocabulary contains 20 amino acids and a mask token; the mask token is excluded from the final sequence.
-
-![ChordFlow architecture and computational benchmarks from manuscript Figure 1](docs/images/chordflow-manuscript.png)
-
-Figure 1 shows the architecture, design tasks, component ablations, monomer benchmarks, and binder screening results. These are manuscript results, not results produced by the installation checks below. The monomer benchmark and component ablations use different evaluation sets. Binder co-design evaluates one sequence per backbone; the redesign conditions evaluate four. See the [figure provenance](docs/figure-provenance.md) for the source files.
-
-The decoder is implemented in [`model/gsd.py`](model/gsd.py), with graph layers in [`model/gsd_graph.py`](model/gsd_graph.py). The decoder is registered as `ChordFlowModel.gsd`. GE-IPA rotates local directions into the global frame using `Rv`.
+![ChordFlow architecture and computational benchmarks from Figure 1](docs/images/chordflow-manuscript.png)
 
 ## Installation
 
-Run commands from the repository root. The existing CUDA environment uses Python 3.10, PyTorch 2.0.1, and CUDA 11.7:
+For CUDA 11.7, create the environment from the repository root.
 
 ```bash
 conda env create -f environment.yml
 conda activate chordflow
 ```
 
-For an existing environment, install PyTorch for your hardware, then install the remaining packages:
+If you already have PyTorch installed for your hardware, install the Python dependencies with `python -m pip install -r requirements.txt`. OpenMM and PDBFixer are used for optional structure repair. The [CPU validation environment](docs/validation/environment-macos-cpu.txt) lists the versions used for the checks below.
 
-```bash
-python -m pip install -r requirements.txt
-```
-
-Graph reductions use PyTorch Geometric's scatter interface; a separate `torch-scatter` build is optional. OpenMM and PDBFixer can be installed through conda-forge. They are used by optional structure-repair utilities. Boltz-2 is required for InduceFlow, and PeptideBuilder is used for peptide initialization:
-
-```bash
-python -m pip install boltz PeptideBuilder
-```
-
-ESM-2 `esm2_t36_3B_UR50D` supplies receptor embeddings. Its weights are downloaded on first use unless an embedding is supplied with `esm_path`. A CUDA GPU is recommended for production inference. Set `inference.use_gpu=false` for CPU execution; this does not reduce the memory required by ESM-2.
-
-## Weights
-
-Install the trained tensors in the current GSD format:
+## Choose a model
 
 ```bash
 python scripts/download_weights.py
 ```
 
-This downloads the two [v1.0.0 source checkpoints](https://github.com/DaiMengzhe/ChordFlow/releases/tag/v1.0.0), verifies their SHA-256 checksums, and writes `ckpt/ChordFlow.ckpt` and `ckpt/InduceFlow.ckpt` with the current `gsd` parameter names. The model loader accepts these names strictly; the original release files cannot be loaded directly.
+This installs all five [release files](https://github.com/DaiMengzhe/ChordFlow/releases/tag/v2.0.0) in `ckpt/` and verifies their SHA-256 checksums. To fetch only the full monomer model, run `python scripts/download_weights.py --weights monomer`.
 
-For source checkpoints already on disk:
+The `weights` argument selects the checkpoint, input features, attention module, sequence head and sampling defaults. Each run loads one model. Both `chordflow_inference.py` and `chordflow_inference_batch.py` use the same entry point.
 
-```bash
-python scripts/download_weights.py --source-dir /path/to/source/checkpoints
-```
+| `weights` | Default task | Attention | Sequence head | Generation / inverse steps |
+| --- | --- | --- | --- | ---: |
+| `monomer` | Single-chain generation | GE-IPA | GSD | 500 / 100 |
+| `monomer_ipa` | Single-chain generation | IPA | GSD | 100 / 100 |
+| `monomer_mlp` | Single-chain generation | GE-IPA | MLP | 100 / 500 |
+| `binder` | Receptor-conditioned binder design | GE-IPA | GSD | 100 / 100 |
+| `peptide` | Peptide-conditioned binder design | GE-IPA | GSD | 100 / 100 |
 
-`ChordFlow.ckpt` is used for binder co-design and sequence design. `InduceFlow.ckpt` contains the peptide-adapted model called ChordFlow-PEP in the manuscript. Each file is about 138 MiB and contains inference weights, not optimizer state. The installation changes parameter names only; it does not retrain the model. The corrected GE-IPA computation changes model behavior, so its design performance still requires evaluation.
+The step counts follow the saved run configurations. For a comparison at a common step count, set `flowmatcher.sampling.num_timesteps=100`. Use `inference.use_gpu=false` for CPU execution. The default preset is `binder`. See [checkpoint details](ckpt/README.md) for filenames, parameter counts and offline installation.
 
-Set `inference.ckpt_path` to use a different installed checkpoint location, or `tools.ckpt_path` for InduceFlow.
+## Single-chain generation
 
-## Binder design
-
-Provide a PDB with the receptor in chain A. ChordFlow keeps the receptor fixed and generates chain B:
-
-```bash
-python chordflow_inference_batch.py \
-  task=binder_design \
-  pdb_path=data/target.pdb \
-  save_dir=outputs/binder_design \
-  binder_len=100 \
-  inference.num_designs=8 \
-  inference.seed=42
-```
-
-Hotspots use one-based positions in the receptor sequence. Add `"hotspots=[20,55,91]"` to specify a site. If omitted, the code samples an exposed receptor residue from its geometry. A surface mesh is not required.
-
-Use a quoted glob such as `"pdb_path=data/targets/*.pdb"` to process several targets. The batch entry point is preferred for routine sampling. `chordflow_inference.py` is the older entry point and performs 100 sampling rounds.
-
-## Structure-conditioned sequence design
-
-Provide an A/B complex. This mode retains the supplied backbone and receptor sequence while sampling binder sequences:
+Generate one 100-residue backbone and its sequence without a receptor or ESM embedding.
 
 ```bash
-python chordflow_inference_batch.py \
-  task=inverse_design \
-  pdb_path=data/complex.pdb \
-  save_dir=outputs/sequence_design \
-  inference.num_designs=4 \
-  inference.seed=42
+python chordflow_inference.py weights=monomer monomer_len=100 inference.seed=42
 ```
 
-Sequences are written as FASTA files and collected in `all_designed_results.json`. Receptor hotspots are inferred from the A–B interface unless supplied explicitly.
+The sampler starts from centered Gaussian coordinates, random rotations and masked residues. It updates translations by Euler integration, rotations along SO(3) geodesics and identities by progressive unmasking with stochastic remasking. Predicted coordinates and sequence logits from the previous evaluation provide self-conditioning.
+
+To run all three single-chain models in sequence, use Hydra's multirun mode.
+
+```bash
+python chordflow_inference.py -m weights=monomer,monomer_ipa,monomer_mlp \
+  monomer_len=100 inference.num_designs=1 inference.seed=42
+```
+
+Each preset writes to its own directory under `outputs/inference/`. A generated chain has a backbone PDB and a FASTA file. The run also writes `run_metadata.json` and `all_designed_results.json`. Use `save_dir` to keep separate runs of the same preset.
+
+## Fixed-backbone sequence design
+
+Add `task=inverse_design` to any preset. Single-chain models read one protein chain with N, Cα and C coordinates for every residue. The backbone stays fixed while all residue identities are sampled.
+
+```bash
+python chordflow_inference.py weights=monomer task=inverse_design \
+  pdb_path=data/monomer.pdb save_dir=outputs/monomer_sequences \
+  inference.num_designs=4 inference.seed=42
+```
+
+For a complex, use `weights=binder` or `weights=peptide` with a PDB containing receptor chain A and binder chain B. Both backbones and the chain A sequence stay fixed. The output FASTA files contain the new chain B sequences.
+
+```bash
+python chordflow_inference.py weights=binder task=inverse_design \
+  pdb_path=data/complex.pdb save_dir=outputs/binder_sequences \
+  inference.num_designs=4 inference.seed=42
+```
+
+## Receptor-conditioned design
+
+Supply the receptor as chain A. ChordFlow generates chain B and restores the receptor after each step.
+
+```bash
+python chordflow_inference.py weights=binder pdb_path=data/target.pdb \
+  binder_len=100 inference.num_designs=8 inference.seed=42
+```
+
+For a peptide target, switch to `weights=peptide`. Hotspots are one-based receptor sequence positions, for example `"hotspots=[20,55,91]"`. Without a list, the sampler chooses an exposed residue for co-design or infers the interface for sequence design. A quoted glob such as `"pdb_path=data/targets/*.pdb"` processes several inputs.
+
+Both receptor presets use ESM-2 `esm2_t36_3B_UR50D`. Its weights download on first use. For a precomputed embedding, supply `esm_path` with one row per receptor residue and 2,560 features per row. Use a separate run for each distinct precomputed receptor embedding. Set `flowmatcher.fix=false` to skip structure repair.
+
+## Monomer benchmarks
+
+The five-length benchmark includes 100 backbones at each of 100, 200, 300, 400 and 500 residues per method. ProteinMPNN designed eight sequences per backbone. A backbone passed if the smallest ESMFold self-consistency RMSD (scRMSD) was below 2 Å. The archived ChordFlow results give **499/500** successes and a median minimum scRMSD of **0.697 Å** at length 500.
+
+The component substitutions were evaluated separately at lengths 70, 100, 200 and 300. The saved run summaries score the jointly sampled sequence, whereas the manuscript describes the best of eight ProteinMPNN sequences. The [benchmark tables](benchmarks/monomer/README.md) show both calculations and identify incomplete or inconsistent inverse-folding summaries. To recalculate all tables from the stored measurements, run `python scripts/monomer_metrics.py`.
+
+## Architecture
+
+Eight refinement blocks update residue frames and shared features. [Geometry-enhanced invariant point attention](model/geometry_enhanced_ipa.py) (GE-IPA) adds a learned geometric bias to invariant point attention. The [geometry-conditioned sequence decoder](model/gsd.py) (GSD) builds a graph of up to 30 nearest Cα entries per residue, including the residue itself. Edges encode 25 ordered atom-pair distances among N, Cα, C, O and virtual Cβ, relative sequence offsets and design boundaries.
+
+The monomer models were trained separately on the MultiFlow monomer collection. Their checkpoints have four Transformer layers per refinement block and, where present, eight GSD layers. The receptor models have six Transformer layers per block and ten GSD layers. The ten-layer description in the manuscript applies to the receptor checkpoints. All models exclude the mask token from final sequences.
 
 ## InduceFlow
 
-InduceFlow alternates fixed-backbone binder sequence design with Boltz-2 complex prediction. The target sequence stays fixed. Boltz-2 can change both peptide and binder conformations, and the selected complex becomes the template for the next round.
-
-The c-Myc preset uses the manuscript's nine-residue target `SVRVLRQIS`, binder lengths of 70–125 residues, 16 sequences per cycle, and at most five cycles:
+InduceFlow uses the peptide-adapted model, ChordFlow-PEP, to redesign binder sequences on a fixed complex. Boltz-2 predicts a new complex after each round, so both chains can change conformation between rounds. Install the additional tools with `python -m pip install boltz PeptideBuilder`.
 
 ```bash
 python induceflow.py --config-name induceflow_cmyc \
-  paths.output_dir=outputs/cmyc \
-  generation.initial_samples=4 \
-  generation.max_initial_candidates=4 \
-  generation.seed=42
+  paths.output_dir=outputs/cmyc generation.initial_samples=4 \
+  generation.max_initial_candidates=4 generation.seed=42
 ```
 
-Candidates are ranked by `0.8 × ipTM + 0.2 × pTM`. The preset stops when both pTM and ipTM exceed 0.80; target-peptide pLDDT is recorded separately. A score decrease within `optimization.rollback_tolerance` can be explored; larger decreases return to the best structure encountered. The tolerance remains configurable because this numerical setting is not specified in the supplied main manuscript. The example uses four initial candidates as a small run, not the manuscript's complete screening campaign.
+The c-Myc preset uses target `SVRVLRQIS`, binder lengths of 70–125 residues, 16 sequences per cycle and up to five cycles. It ranks predictions by `0.8 × ipTM + 0.2 × pTM` and stops when both scores exceed 0.80. The example uses four starting candidates. The rollback tolerance is configurable because the manuscript does not specify its numerical value.
 
-The original `induceflow` configuration remains available for the earlier ipSAE-based search. Its defaults differ from the c-Myc preset. `InduceFlow.ckpt` remains the checkpoint filename for both configurations. Boltz inputs use empty MSAs and no templates.
+![InduceFlow workflow and predicted complexes from Figure 2](docs/images/induceflow-manuscript.jpeg)
 
-![InduceFlow peptide-target workflow and computational predictions from manuscript Figure 2](docs/images/induceflow-manuscript.jpeg)
+The figures show the original computational results. [Figure provenance](docs/figure-provenance.md) gives their source and scope.
 
-Figure 2 includes epitope selection, the proposed binding mechanism, iterative design, and predicted complexes. The starting-sequence text in panel C is illustrative; the c-Myc preset uses `SVRVLRQIS` from the manuscript methods. These predictions do not establish experimental binding activity.
+## Training and validation
 
-## Training
-
-Prepare a CSV manifest with these columns:
-
-```text
-combined_path,embedding_path,seq_len
-```
-
-`combined_path` points to a prepared feature pickle, and `embedding_path` to the corresponding receptor ESM embedding. Hotspots are derived from receptor–binder Cα distances. The training data and the complete benchmark evaluation records are not distributed here.
+The training entry point expects a CSV with `combined_path`, `embedding_path` and `seq_len` columns for prepared complex features and receptor embeddings. The separate-time task probabilities are 0.8 for joint recovery, 0.1 for inverse folding and 0.1 for forward folding. The optimizer is AdamW with an initial learning rate of 0.0001. Training refreshes a single tensor-only file. This export cannot resume optimizer state. The original training collections are not included.
 
 ```bash
-python chordflow_train.py \
-  dataset.csv_path=/path/to/dataset.csv \
-  Training.num_devices=1 \
-  Training.trainer.max_epochs=100
-```
-
-The active objective combines translation, rotation-vector, and amino-acid losses. Configuration fields for auxiliary backbone and pair losses are retained from development, but those terms are not active in the current training step. External ProteinMPNN/OpenFold validation is disabled by default; configure its tools before setting `Training.external_validation.enabled=true`.
-
-## Checks
-
-```bash
+python chordflow_train.py dataset.csv_path=/path/to/dataset.csv Training.num_devices=1
 python -m pytest -q
 python scripts/check_local_imports.py
-python scripts/smoke_model.py --checkpoints ckpt/ChordFlow.ckpt ckpt/InduceFlow.ckpt
+python scripts/validate_weights.py
 ```
 
-The smoke test loads the released weights strictly, runs the full ChordFlow network, evaluates a training loss and gradients, and samples backbone coordinates and sequences. Its small synthetic inputs, including zero ESM features, test execution and tensor consistency. They are not a substitute for a real target run or a benchmark. See [validation results](docs/validation.md) for the environment, measured results, and remaining checks.
-
-GE-IPA uses the corrected direction rotation throughout. Both the attention block and the complete network pass the tested rigid-transformation checks. The manuscript benchmarks predate this correction and have not been rerun. See the [validation report](docs/validation.md) for numerical errors and test scope.
-
-## Source map
-
-| Path | Purpose |
-| --- | --- |
-| `model/chordflow_model.py` | Backbone refinement and GSD integration |
-| `model/geometry_enhanced_ipa.py` | GE-IPA |
-| `model/gsd.py`, `model/gsd_graph.py` | Geometry-conditioned sequence decoding |
-| `data/flow_matcher.py` | Continuous and categorical flow sampling |
-| `chordflow_inference_batch.py` | Binder and sequence-design entry point |
-| `induceflow.py` | Peptide design, prediction, and selection loop |
-| `config/induceflow_cmyc.yaml` | c-Myc computational preset |
-
-Publication details and a repository license have not yet been supplied. This README does not assign either.
+The [validation report](docs/validation.md) covers strict loading, sampling and numerical checks. This implementation rotates local directions with `Rv` in GE-IPA. The released tensors have not been retrained for that correction. The historical benchmark values above come from archived measurements.
