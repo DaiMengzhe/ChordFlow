@@ -2,7 +2,7 @@
 
 ChordFlow jointly samples protein backbones and amino-acid sequences. It can generate a monomer from its length, design a binder for a fixed receptor, or redesign a sequence on a fixed backbone.
 
-![ChordFlow architecture and benchmarks](docs/images/chordflow-manuscript.png)
+![ChordFlow architecture and benchmarks](docs/images/chordflow-readme.svg)
 
 ## Installation
 
