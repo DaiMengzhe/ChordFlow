@@ -57,4 +57,4 @@ For the MLP run, 421 of the 443 overlapping scRMSDs differ by more than numerica
 
 ## Provenance
 
-The main comparison retains the eight scRMSDs for each method, length and backbone identifier from the figure archive's `monomer_sequence_evaluations.csv`. The ablation and inverse-folding records come from the supplied monomer archive, SHA-256 `629d7edc654ed0231ee6af323c695ce183939d75956b852a68d02358aadaf18c`. Model labels follow the actual attention and sequence modules in each checkpoint. The tables omit machine-specific paths, training state and raw sequences.
+The main comparison retains the eight scRMSDs for each method, length and backbone identifier from the figure archive's `monomer_sequence_evaluations.csv`. The ablation and inverse-folding records come from the supplied monomer archive. Model labels follow the actual attention and sequence modules in each checkpoint. The tables omit machine-specific paths, training state and raw sequences.
